@@ -6,8 +6,21 @@ local.file_match "nginx_error" {
   }]
 }
 
+local.file_match "nginx_access" {
+  path_targets = [{
+    "__path__" = "/var/log/nginx/access.log",
+    "job"      = "nginx",
+    "log_type" = "access",
+  }]
+}
+
 loki.source.file "nginx_error" {
   targets    = local.file_match.nginx_error.targets
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.source.file "nginx_access" {
+  targets    = local.file_match.nginx_access.targets
   forward_to = [loki.write.default.receiver]
 }
 
