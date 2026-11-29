@@ -28,6 +28,8 @@ export class RoomManager {
     }
 
     const room = new GameRoom(roomId);
+    room.onPlayerRemoved = (id, playerId) => this.removePlayerSessions(id, playerId);
+    room.onRoomAbandoned = (id) => this.removeRoom(id);
     this.rooms.set(roomId, room);
     console.log(`[RoomManager] Room created: ${roomId}`);
     return room;
@@ -51,6 +53,14 @@ export class RoomManager {
       return undefined;
     }
     return { roomId: session.roomId, playerId: session.playerId };
+  }
+
+  public removePlayerSessions(roomId: string, playerId: string): void {
+    for (const [token, session] of this.playerSessions.entries()) {
+      if (session.roomId === roomId && session.playerId === playerId) {
+        this.playerSessions.delete(token);
+      }
+    }
   }
 
   public removeRoom(roomId: string): void {

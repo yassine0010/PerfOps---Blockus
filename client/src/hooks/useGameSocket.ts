@@ -14,7 +14,7 @@ export interface PlayerConnectionAlert {
   reconnectDeadline?: number;
 }
 
-const NON_RETRYABLE_CLOSE_CODES = new Set([1008, 4001, 4002]);
+const NON_RETRYABLE_CLOSE_CODES = new Set([1008, 4001, 4002, 4003]);
 const MAX_RECONNECT_ATTEMPTS = 10;
 const BASE_RECONNECT_DELAY_MS = 1000;
 const MAX_RECONNECT_DELAY_MS = 30000;
@@ -50,6 +50,8 @@ function getCloseErrorMessage(code: number, reason: string): string {
       return 'Session opened in another tab.';
     case 4002:
       return 'You were removed from the room by the host.';
+    case 4003:
+      return 'Room closed due to inactivity.';
     case 1008:
     default:
       return 'Connection closed due to rate limiting or policy violation.';
@@ -240,6 +242,7 @@ export function useGameSocket() {
       if (NON_RETRYABLE_CLOSE_CODES.has(event.code)) {
         clearRoomSessionStorage();
         activeRoomIdRef.current = null;
+        roomStateRef.current = null;
         setRoomState(null);
         setPlayerId(null);
         reconnectAttemptsRef.current = 0;
@@ -392,6 +395,7 @@ export function useGameSocket() {
               joinMetrics.wrongCode();
               clearRoomSessionStorage();
               activeRoomIdRef.current = null;
+              roomStateRef.current = null;
               setRoomState(null);
               setPlayerId(null);
             } else {
@@ -410,8 +414,17 @@ export function useGameSocket() {
 
   useEffect(() => {
     joinMetrics.init();
-    // Warm up the WebSocket connection immediately on mount so room creation/joining is instantaneous
-    connect();
+    // Only connect immediately on mount if resuming a saved room session;
+    // otherwise connect lazily when the user hosts or joins a game.
+    const hasSavedRoomSession = Boolean(
+      sessionStorage.getItem('blokus_room_id') &&
+      sessionStorage.getItem('blokus_player_id') &&
+      sessionStorage.getItem('blokus_player_token') &&
+      sessionStorage.getItem('blokus_player_name')
+    );
+    if (hasSavedRoomSession) {
+      connect();
+    }
 
     return () => {
       cancelPendingLeaveClose();
@@ -470,11 +483,14 @@ export function useGameSocket() {
     leftRoomRef.current = null;
     reconnectAttemptsRef.current = 0;
     const formattedRoomId = roomId.trim().toUpperCase();
-    sessionStorage.setItem('blokus_player_name', playerName);
     const savedRoomId = sessionStorage.getItem('blokus_room_id');
     const savedPlayerId = sessionStorage.getItem('blokus_player_id');
     const savedPlayerToken = sessionStorage.getItem('blokus_player_token');
     const isReconnect = savedRoomId === formattedRoomId && !!savedPlayerId && !!savedPlayerToken;
+    if (!isReconnect) {
+      clearRoomSessionStorage();
+    }
+    sessionStorage.setItem('blokus_player_name', playerName);
     const existingPlayerId = isReconnect ? savedPlayerId! : undefined;
     const playerTokenArg = isReconnect ? savedPlayerToken! : undefined;
     joinMetrics.start('join');

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   RotateCw,
   FlipHorizontal2,
@@ -52,8 +52,19 @@ export const PieceTray = React.memo<PieceTrayProps>(({
   onDragPieceEnd,
   onDragPieceCancel
 }) => {
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
   const handlePiecePointerDown = (pieceId: PieceId, e: React.PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    activeDragCleanupRef.current?.();
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -63,6 +74,9 @@ export const PieceTray = React.memo<PieceTrayProps>(({
       window.removeEventListener('pointermove', onPointerMoveWindow);
       window.removeEventListener('pointerup', onPointerUpWindow);
       window.removeEventListener('pointercancel', onPointerCancelWindow);
+      if (activeDragCleanupRef.current === cleanup) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
     const onPointerMoveWindow = (moveEvent: PointerEvent) => {
@@ -110,6 +124,7 @@ export const PieceTray = React.memo<PieceTrayProps>(({
     window.addEventListener('pointermove', onPointerMoveWindow);
     window.addEventListener('pointerup', onPointerUpWindow);
     window.addEventListener('pointercancel', onPointerCancelWindow);
+    activeDragCleanupRef.current = cleanup;
   };
 
   return (

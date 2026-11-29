@@ -37,6 +37,8 @@ export interface GameEndResult {
   forfeited: boolean;
 }
 
+export const RECONNECT_GRACE_MS = Math.max(1000, Number(process.env.RECONNECT_GRACE_MS) || 180_000);
+
 export class GameRoom {
   public roomId: string;
   public hostId: string = '';
@@ -62,6 +64,9 @@ export class GameRoom {
 
   // Callback for recording game results (set by server.ts)
   public onGameEnd?: (roomId: string, results: GameEndResult[]) => void;
+  // Lifecycle callbacks for RoomManager session/room pruning
+  public onPlayerRemoved?: (roomId: string, playerId: string) => void;
+  public onRoomAbandoned?: (roomId: string) => void;
 
   public players: Map<string, RoomPlayer> = new Map();
   private turnOrder: PlayerColor[] = ['BLUE', 'YELLOW', 'RED', 'GREEN'];
@@ -86,6 +91,21 @@ export class GameRoom {
     return this.players.size;
   }
 
+  private shouldAbandonRoom(): boolean {
+    const players = Array.from(this.players.values());
+    const hasAnyHuman = players.some(p => !p.isBot);
+    if (players.length === 0 || !hasAnyHuman) return true;
+    if (this.status === 'IN_PROGRESS') {
+      const hasActiveHuman = players.some(p => !p.isBot && !p.forfeited);
+      if (!hasActiveHuman) return true;
+    }
+    if (this.status === 'FINISHED') {
+      const hasConnectedHuman = players.some(p => !p.isBot && p.isConnected);
+      if (!hasConnectedHuman) return true;
+    }
+    return false;
+  }
+
   public destroy(): void {
     if (this.turnTimer) {
       clearTimeout(this.turnTimer);
@@ -100,7 +120,32 @@ export class GameRoom {
         clearTimeout(player.reconnectTimer);
         player.reconnectTimer = undefined;
       }
+      if (player.ws) {
+        const ws = player.ws;
+        player.ws = null;
+        try {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({
+              type: 'ERROR',
+              message: 'Room closed due to inactivity.',
+              code: 'ROOM_NOT_FOUND'
+            }));
+            ws.close(4003, 'Room expired');
+          } else if (ws.readyState === WebSocket.CONNECTING) {
+            ws.terminate();
+          }
+        } catch {
+          // Ignore errors on already-closing sockets
+        }
+      }
     }
+    this.players.clear();
+    this.lastMoveTimestamps.clear();
+    this.history = [];
+    this.pendingGameResults = null;
+    this.onGameEnd = undefined;
+    this.onPlayerRemoved = undefined;
+    this.onRoomAbandoned = undefined;
   }
 
   private isColorDone(color: PlayerColor): boolean {
@@ -149,6 +194,11 @@ export class GameRoom {
 
       if (this.status === 'WAITING') {
         this.players.delete(player.id);
+        this.onPlayerRemoved?.(this.roomId, player.id);
+        if (this.shouldAbandonRoom()) {
+          this.onRoomAbandoned?.(this.roomId);
+          return;
+        }
         if (this.hostId === player.id) {
           this.transferHost();
         }
@@ -162,6 +212,10 @@ export class GameRoom {
         player.isConnected = true;
         player.disconnectedAt = undefined;
         player.reconnectDeadline = undefined;
+        if (this.shouldAbandonRoom()) {
+          this.onRoomAbandoned?.(this.roomId);
+          return;
+        }
         if (this.hostId === player.id) {
           this.transferHost();
         }
@@ -302,6 +356,7 @@ export class GameRoom {
     }
     const kickedWs = target.ws;
     this.players.delete(targetPlayerId);
+    this.onPlayerRemoved?.(this.roomId, targetPlayerId);
     this.lastActivityAt = Date.now();
     this.broadcastSync();
     return { success: true, ws: kickedWs };
@@ -320,6 +375,7 @@ export class GameRoom {
       }
       if (isExplicitLeave) {
         this.players.delete(playerId);
+        this.onPlayerRemoved?.(this.roomId, playerId);
         if (this.hostId === playerId) {
           this.transferHost(playerId);
         }
@@ -328,6 +384,10 @@ export class GameRoom {
         player.ws = null;
         player.disconnectedAt = undefined;
         player.reconnectDeadline = undefined;
+      }
+      if (this.shouldAbandonRoom()) {
+        this.onRoomAbandoned?.(this.roomId);
+        return;
       }
       this.broadcastSync();
       return;
@@ -340,16 +400,21 @@ export class GameRoom {
           player.reconnectTimer = undefined;
         }
         this.players.delete(playerId);
+        this.onPlayerRemoved?.(this.roomId, playerId);
+        if (this.shouldAbandonRoom()) {
+          this.onRoomAbandoned?.(this.roomId);
+          return;
+        }
         if (this.hostId === playerId) {
           this.transferHost();
         }
       } else {
-        // Unexpected disconnect in lobby: keep player slot for reconnection up to 180s
+        // Unexpected disconnect in lobby: keep player slot for reconnection up to RECONNECT_GRACE_MS
         player.isConnected = false;
         player.ws = null;
         player.disconnectedAt = Date.now();
-        player.reconnectDeadline = Date.now() + 180000;
-        this.scheduleDisconnectTimeout(player, 180000);
+        player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS;
+        this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
         this.broadcast({
           type: 'PLAYER_DISCONNECTED',
           playerId: player.id,
@@ -371,6 +436,7 @@ export class GameRoom {
         player.forfeited = true;
         player.disconnectedAt = undefined;
         player.reconnectDeadline = undefined;
+        this.onPlayerRemoved?.(this.roomId, playerId);
 
         // Mark all colors owned exclusively by this player as passed
         const ownedColors = player.assignedColors || [player.color];
@@ -391,6 +457,13 @@ export class GameRoom {
           playerName: player.name,
           color: player.color
         });
+
+        // If no active (non-forfeited) human remains (e.g. solo human left a bot match), record forfeit & abandon room immediately
+        if (this.shouldAbandonRoom()) {
+          this.endGame();
+          this.onRoomAbandoned?.(this.roomId);
+          return;
+        }
 
         // Count players who have NOT forfeited (still active even if inside 3m reconnect grace)
         const activePlayers = Array.from(this.players.values()).filter(p => !p.forfeited);
@@ -439,8 +512,8 @@ export class GameRoom {
 
         // SLI-5: Connection Stability — count unexpected in-game disconnect
         sliMetrics.recordUnexpectedDisconnect();
-        player.reconnectDeadline = Date.now() + 180000; // 3 minutes grace period
-        this.scheduleDisconnectTimeout(player, 180000);
+        player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS; // 3 minutes grace period by default
+        this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
 
         this.broadcast({
           type: 'PLAYER_DISCONNECTED',
@@ -556,6 +629,7 @@ export class GameRoom {
       }
       if (player.forfeited || (!player.isConnected && !player.isBot)) {
         this.players.delete(pid);
+        this.onPlayerRemoved?.(this.roomId, pid);
       }
     }
 
@@ -622,6 +696,7 @@ export class GameRoom {
         }
         if (player.forfeited || (!player.isConnected && !player.isBot)) {
           this.players.delete(pid);
+          this.onPlayerRemoved?.(this.roomId, pid);
         }
       }
     }
@@ -1261,6 +1336,8 @@ export class GameRoom {
       };
     });
 
+    this.lastMoveTimestamps.clear();
+    this.history = [];
     return true;
   }
 

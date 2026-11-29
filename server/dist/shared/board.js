@@ -7,6 +7,7 @@ exports.flipMatrix = flipMatrix;
 exports.transformShape = transformShape;
 exports.getShapeCells = getShapeCells;
 exports.getPieceAbsoluteCoords = getPieceAbsoluteCoords;
+exports.sanitizeDisplayText = sanitizeDisplayText;
 exports.BOARD_SIZE = 20;
 exports.STARTING_CORNERS = {
     YELLOW: [0, 0], // Top-Left
@@ -67,8 +68,39 @@ function getShapeCells(matrix) {
     }
     return cells;
 }
+// Cache transformed relative [dx, dy] cells per shape matrix across the 8 (flip, rotation) variants.
+const shapeCellsCache = new WeakMap();
+function getRelativeShapeCells(baseShape, rotation, flip) {
+    const normalizedRot = ((rotation % 360) + 360) % 360;
+    const step = Math.floor(normalizedRot / 90) % 4;
+    const cacheIdx = (flip ? 4 : 0) + step;
+    let variants = shapeCellsCache.get(baseShape);
+    if (!variants) {
+        variants = new Array(8);
+        shapeCellsCache.set(baseShape, variants);
+    }
+    let cached = variants[cacheIdx];
+    if (!cached) {
+        const transformed = transformShape(baseShape, step * 90, flip);
+        cached = getShapeCells(transformed);
+        variants[cacheIdx] = cached;
+    }
+    return cached;
+}
 function getPieceAbsoluteCoords(baseShape, rotation, flip, originX, originY) {
-    const transformed = transformShape(baseShape, rotation, flip);
-    const relativeCells = getShapeCells(transformed);
-    return relativeCells.map(([dx, dy]) => [originX + dx, originY + dy]);
+    const relativeCells = getRelativeShapeCells(baseShape, rotation, flip);
+    const coords = new Array(relativeCells.length);
+    for (let i = 0; i < relativeCells.length; i++) {
+        const [dx, dy] = relativeCells[i];
+        coords[i] = [originX + dx, originY + dy];
+    }
+    return coords;
+}
+/**
+ * Sanitizes user-supplied display text (player names, bot names, avatar seeds, chat messages)
+ * by stripping HTML tags, trimming whitespace, enforcing max length, and falling back if empty.
+ */
+function sanitizeDisplayText(raw, maxLen, fallback) {
+    const str = typeof raw === 'string' ? raw : '';
+    return str.trim().replace(/<[^>]*>/g, '').substring(0, Math.max(0, maxLen)).trim() || fallback;
 }

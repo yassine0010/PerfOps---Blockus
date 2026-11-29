@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, ArrowRight, HelpCircle, UserCheck, AlertCircle, WifiOff } from 'lucide-react';
+import { X, ArrowRight, HelpCircle, UserCheck, AlertCircle } from 'lucide-react';
 import { RulesScreen } from './RulesScreen';
 
 interface SplashScreenProps {
@@ -174,27 +174,6 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
           gap: 24
         }}
       >
-        {/* Server offline / idle status indicator */}
-        {!connected && (
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '5px 12px',
-              borderRadius: 999,
-              background: '#FEF2F2',
-              border: '1px solid #FECACA',
-              fontSize: '0.76rem',
-              fontWeight: 700,
-              color: '#B91C1C'
-            }}
-          >
-            <WifiOff size={14} />
-            <span>Server offline · Connects when you play</span>
-          </div>
-        )}
-
         {/* Authenticated user banner */}
         {currentUser && (
           <div

@@ -504,13 +504,30 @@ wss.on('connection', (ws: WebSocket, req) => {
   let currentPlayerId: string | null = null;
   let currentRoomId: string | null = null;
 
-  // 15-minute lobby inactivity timeout: disconnect if connection does not join or create a room
-  const joinTimeout = setTimeout(() => {
-    if (!currentRoomId && ws.readyState === WebSocket.OPEN) {
-      console.log('[Security] Terminating idle socket: did not join a room within 15 minutes');
-      ws.close(1008, 'Timed out: Did not join a room within 15 minutes');
+  // 15-minute idle lobby timeout: disconnect if socket is not in a room for 15 minutes
+  const IDLE_SOCKET_TIMEOUT_MS = 15 * 60 * 1000;
+  let idleTimeout: NodeJS.Timeout | null = null;
+
+  const clearIdleTimeout = () => {
+    if (idleTimeout) {
+      clearTimeout(idleTimeout);
+      idleTimeout = null;
     }
-  }, 15 * 60 * 1000);
+  };
+
+  const armIdleTimeout = () => {
+    clearIdleTimeout();
+    idleTimeout = setTimeout(() => {
+      idleTimeout = null;
+      if (!currentRoomId && ws.readyState === WebSocket.OPEN) {
+        console.log('[Security] Terminating idle socket: not in a room for 15 minutes');
+        ws.close(1008, 'Timed out: Did not join a room within 15 minutes');
+      }
+    }, IDLE_SOCKET_TIMEOUT_MS);
+    if (idleTimeout.unref) idleTimeout.unref();
+  };
+
+  armIdleTimeout();
 
   // Per-connection rate state
   const rateState: WsRateState = {
@@ -597,6 +614,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
           currentPlayerId = player.id;
           currentRoomId = room.roomId;
+          clearIdleTimeout();
           recordActionCooldown(rateState, 'CREATE_ROOM');
 
           send({
@@ -658,6 +676,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
             currentPlayerId = msg.existingPlayerId;
             currentRoomId = room.roomId;
+            clearIdleTimeout();
             recordActionCooldown(rateState, 'JOIN_ROOM');
             send({
               type: 'ROOM_JOINED',
@@ -698,6 +717,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
           currentPlayerId = player.id;
           currentRoomId = room.roomId;
+          clearIdleTimeout();
           recordActionCooldown(rateState, 'JOIN_ROOM');
 
           send({
@@ -718,6 +738,7 @@ wss.on('connection', (ws: WebSocket, req) => {
             room.removePlayer(currentPlayerId, true);
             currentPlayerId = null;
             currentRoomId = null;
+            armIdleTimeout();
           }
           break;
         }
@@ -937,7 +958,7 @@ wss.on('connection', (ws: WebSocket, req) => {
   });
 
   ws.on('close', (code: number) => {
-    clearTimeout(joinTimeout);
+    clearIdleTimeout();
     customMetrics.recordWsDisconnection();
     customMetrics.recordWsDisconnect(code || 1000);
     if ((ws as any).isReplaced) {
