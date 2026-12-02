@@ -86,6 +86,25 @@
             "value": "1024"
           }
         ]
+      },
+      {
+        "name": "max_nginx_fds",
+        "label": "Nginx FD limit",
+        "description": "worker_rlimit_nofile (or ulimit -n) for Nginx. Set to 0 to hide the limit line.",
+        "type": "textbox",
+        "query": "1024",
+        "hide": 2,
+        "current": {
+          "text": "1024",
+          "value": "1024"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "1024",
+            "value": "1024"
+          }
+        ]
       }
     ]
   },
@@ -370,6 +389,117 @@
       }
     },
     {
+      "type": "text",
+      "id": 25,
+      "title": "",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Open file descriptors**\n\n- Near the limit (red dashed line): new connections fail (`too many open files`). Each proxied connection uses two descriptors (client and upstream).\n- Far below the limit: descriptors are not a constraint.\n\n"
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 26,
+      "title": "Open file descriptors vs limit",
+      "description": "File descriptors held by Nginx processes (via process-exporter)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (instance)(namedprocess_namegroup_open_filedesc{groupname=~\".*nginx.*\", instance=~\"$instance\"})",
+          "legendFormat": "{{instance}} open fds",
+          "refId": "A",
+          "editorMode": "code"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "vector($max_nginx_fds) > 0",
+          "legendFormat": "Max open fds (worker_rlimit_nofile)",
+          "refId": "B",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "Max.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "type": "row",
       "id": 7,
       "title": "REQUESTS (access log, Loki)",
@@ -378,7 +508,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 33
       },
       "panels": []
     },
@@ -390,7 +520,7 @@
         "h": 2,
         "w": 24,
         "x": 0,
-        "y": 20
+        "y": 34
       },
       "options": {
         "mode": "markdown",
@@ -406,7 +536,7 @@
         "h": 7,
         "w": 12,
         "x": 0,
-        "y": 22
+        "y": 36
       },
       "options": {
         "mode": "markdown",
@@ -421,7 +551,7 @@
         "h": 7,
         "w": 12,
         "x": 12,
-        "y": 22
+        "y": 36
       },
       "options": {
         "mode": "markdown",
@@ -441,7 +571,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 29
+        "y": 43
       },
       "targets": [
         {
@@ -588,7 +718,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 29
+        "y": 43
       },
       "targets": [
         {
@@ -636,7 +766,7 @@
         "h": 2,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 52
       },
       "options": {
         "mode": "markdown",
@@ -652,7 +782,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 54
       },
       "options": {
         "mode": "markdown",
@@ -672,7 +802,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 46
+        "y": 60
       },
       "targets": [
         {
@@ -747,7 +877,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 46
+        "y": 60
       },
       "targets": [
         {
@@ -822,7 +952,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 55
+        "y": 69
       },
       "targets": [
         {
@@ -881,7 +1011,7 @@
         "h": 2,
         "w": 24,
         "x": 0,
-        "y": 64
+        "y": 78
       },
       "options": {
         "mode": "markdown",
@@ -897,7 +1027,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 66
+        "y": 80
       },
       "options": {
         "mode": "markdown",
@@ -917,7 +1047,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 70
+        "y": 84
       },
       "targets": [
         {
@@ -966,7 +1096,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 92
       },
       "panels": []
     },
@@ -978,7 +1108,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 79
+        "y": 93
       },
       "options": {
         "mode": "markdown",
@@ -998,7 +1128,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 87
+        "y": 101
       },
       "targets": [
         {
@@ -1118,7 +1248,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 96
+        "y": 110
       },
       "targets": [
         {
