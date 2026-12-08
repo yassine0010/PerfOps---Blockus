@@ -760,13 +760,191 @@
     },
     {
       "type": "text",
-      "id": 13,
+      "id": 27,
       "title": "",
       "gridPos": {
         "h": 2,
         "w": 24,
         "x": 0,
         "y": 52
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Client errors (4xx) by status code"
+      },
+      "transparent": true
+    },
+    {
+      "type": "text",
+      "id": 28,
+      "title": "",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**4xx by cause**\n\n- 401/403 rising: authentication or authorization failures. A sustained spike can mean a client bug (expired tokens) or a brute-force attempt.\n- 404 rising: usually bots scanning for paths that do not exist, or a broken client link.\n- 429 rising: your Nginx rate limit is firing. Compare with `limiting requests` in the error log section to see whether the limit is too strict or there is abusive traffic.\n- Other 4xx: any remaining client errors (400, 405, 413, 499 and so on).\n\n"
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 29,
+      "title": "4xx per second by status code",
+      "description": "Client errors split into auth failures (401/403), scanning (404), rate limiting (429) and other 4xx",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 60
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(rate({job=\"nginx\", log_type=\"access\"} | json | status =~ \"401|403\" [$__auto]))",
+          "legendFormat": "401/403 (auth failures)",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(rate({job=\"nginx\", log_type=\"access\"} | json | status = \"404\" [$__auto]))",
+          "legendFormat": "404 (scanning / broken links)",
+          "refId": "B",
+          "editorMode": "code",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(rate({job=\"nginx\", log_type=\"access\"} | json | status = \"429\" [$__auto]))",
+          "legendFormat": "429 (rate limit firing)",
+          "refId": "C",
+          "editorMode": "code",
+          "queryType": "range"
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "sum(rate({job=\"nginx\", log_type=\"access\"} | json | status =~ \"4..\" | status !~ \"401|403|404|429\" [$__auto]))",
+          "legendFormat": "other 4xx",
+          "refId": "D",
+          "editorMode": "code",
+          "queryType": "range"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true
+          },
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "401/403 (auth failures)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "404 (scanning / broken links)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "429 (rate limit firing)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other 4xx"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "text",
+      "id": 13,
+      "title": "",
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 69
       },
       "options": {
         "mode": "markdown",
@@ -782,7 +960,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 71
       },
       "options": {
         "mode": "markdown",
@@ -802,7 +980,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 60
+        "y": 77
       },
       "targets": [
         {
@@ -877,7 +1055,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 60
+        "y": 77
       },
       "targets": [
         {
@@ -952,7 +1130,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 69
+        "y": 86
       },
       "targets": [
         {
@@ -1011,7 +1189,7 @@
         "h": 2,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 95
       },
       "options": {
         "mode": "markdown",
@@ -1027,7 +1205,7 @@
         "h": 4,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 97
       },
       "options": {
         "mode": "markdown",
@@ -1047,7 +1225,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 84
+        "y": 101
       },
       "targets": [
         {
@@ -1096,7 +1274,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 92
+        "y": 109
       },
       "panels": []
     },
@@ -1108,7 +1286,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 93
+        "y": 110
       },
       "options": {
         "mode": "markdown",
@@ -1128,7 +1306,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 101
+        "y": 118
       },
       "targets": [
         {
@@ -1248,7 +1426,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 110
+        "y": 127
       },
       "targets": [
         {
