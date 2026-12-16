@@ -152,17 +152,48 @@
     },
     {
       "type": "text",
-      "id": 2,
+      "id": 9,
       "title": "",
       "gridPos": {
-        "h": 8,
+        "h": 2,
         "w": 24,
         "x": 0,
         "y": 1
       },
       "options": {
         "mode": "markdown",
-        "content": "**Why five Top-10 panels instead of one**\n\n- **Top IPs:** One IP with far more errors than the rest points to a single attacker or broken client (also check `429` rate limit hits).\n- **Top ASNs:** Catches distributed attacks spread across many IPs owned by the same hosting provider or network—where per-IP rate limiting misses the aggregate volume.\n- **Top Countries:** Highlights sudden error spikes from regions where you have no expected players.\n- **Top User Agents:** Spots automated tools (`sqlmap`, `python-requests`), empty strings, or outdated clients.\n- **Top Paths:** Shows what is targeted (e.g., `/api/login` for credential stuffing vs `/.env` or `/wp-admin` for vulnerability scanning).\n\n"
+        "content": "### Network origin"
+      },
+      "transparent": true
+    },
+    {
+      "type": "text",
+      "id": 10,
+      "title": "",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Top IPs**\n\n- One IP far above the rest: a single attacker, scraper, or broken client.\n- Compare with 429 rate-limit hits on the Proxy dashboard to confirm per-IP throttling is firing.\n\n"
+      }
+    },
+    {
+      "type": "text",
+      "id": 11,
+      "title": "",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 3
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Top ASNs**\n\n- High error count on one ASN across many IPs: distributed attack from a single hosting provider or carrier.\n- Catches distributed floods that stay below per-IP rate limits.\n\n"
       }
     },
     {
@@ -366,6 +397,52 @@
       }
     },
     {
+      "type": "text",
+      "id": 12,
+      "title": "",
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Geography & clients"
+      },
+      "transparent": true
+    },
+    {
+      "type": "text",
+      "id": 13,
+      "title": "",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Top Countries**\n\n- Sudden error spike from regions where you have no expected players: automated scanning or bot traffic.\n- Local/LAN/k6 IPs appear as `private / unknown`.\n\n"
+      }
+    },
+    {
+      "type": "text",
+      "id": 14,
+      "title": "",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Top User Agents**\n\n- Look for automated tools (`sqlmap`, `python-requests`, `curl`), `(empty)` strings, or outdated clients.\n- A normal browser string can be spoofed; correlate with IP and ASN.\n\n"
+      }
+    },
+    {
       "type": "table",
       "id": 5,
       "title": "Top 10 Countries (failed requests)",
@@ -378,7 +455,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 19
+        "y": 27
       },
       "targets": [
         {
@@ -478,7 +555,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 19
+        "y": 27
       },
       "targets": [
         {
@@ -566,6 +643,37 @@
       }
     },
     {
+      "type": "text",
+      "id": 15,
+      "title": "",
+      "gridPos": {
+        "h": 2,
+        "w": 24,
+        "x": 0,
+        "y": 37
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Targeted paths"
+      },
+      "transparent": true
+    },
+    {
+      "type": "text",
+      "id": 16,
+      "title": "",
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Top Paths**\n\n- Errors clustered on `/api/login` or `/api/register`: password guessing or credential stuffing.\n- Errors clustered on `/.env`, `/wp-admin`, or `/phpmyadmin`: automated vulnerability scanning (`404`/`403`).\n\n"
+      }
+    },
+    {
       "type": "table",
       "id": 7,
       "title": "Top 10 Paths (failed requests)",
@@ -578,7 +686,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 29
+        "y": 44
       },
       "targets": [
         {
