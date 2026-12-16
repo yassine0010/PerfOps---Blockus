@@ -134,11 +134,4 @@ The failures happened around 10:06, but the server only learns about them at 10:
 
 ---
 
-## To Do
 
-- [x] Add join success and join speed to the k6 test
-- [x] Add server-side metrics (`sliMetrics.ts` + `GET /metrics`)
-- [x] Measure full client-experienced page duration via `joinMetrics.startAction()` → `POST /api/metrics/page-duration` (`blokus_page_response_ms`) and log Nginx `$request_time` for Loki (`nginx_layer_Dashboard.json`)
-- [x] Add HTTP pages speed coverage to k6 load test
-- [x] Implement client-side offline beacon queueing in `localStorage` for SLI-1
-- [x] Set targets after the first load tests (see [SLOs.md](SLOs.md))
