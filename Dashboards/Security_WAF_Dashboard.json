@@ -1,0 +1,669 @@
+{
+  "uid": "perfops-blokus-security",
+  "title": "PerfOps Blokus — Security & Attack Attribution (Nginx + Loki)",
+  "description": "Top-10 attribution of failed (4xx/5xx) Nginx requests by IP, ASN, Country, User-Agent, and Path.",
+  "tags": [
+    "blokus",
+    "security",
+    "waf",
+    "nginx",
+    "loki",
+    "perfops"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "loki",
+        "label": "Loki",
+        "type": "datasource",
+        "query": "loki",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "status_filter",
+        "label": "Error Statuses",
+        "description": "Filter which HTTP error status codes are included in all Top-10 panels",
+        "type": "custom",
+        "query": "All 4xx/5xx : 4..|5.., 401/403 (Auth & WAF) : 401|403, 404 (Scanning) : 404, 429 (Rate Limit) : 429, 5xx (Server Errors) : 5..",
+        "includeAll": false,
+        "multi": false,
+        "current": {
+          "selected": true,
+          "text": "All 4xx/5xx",
+          "value": "4..|5.."
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "All 4xx/5xx",
+            "value": "4..|5.."
+          },
+          {
+            "selected": false,
+            "text": "401/403 (Auth & WAF)",
+            "value": "401|403"
+          },
+          {
+            "selected": false,
+            "text": "404 (Scanning)",
+            "value": "404"
+          },
+          {
+            "selected": false,
+            "text": "429 (Rate Limit)",
+            "value": "429"
+          },
+          {
+            "selected": false,
+            "text": "5xx (Server Errors)",
+            "value": "5.."
+          }
+        ],
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Proxy dashboard (Nginx)",
+      "url": "/d/perfops-blokus-proxy",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "OS dashboard (USE)",
+      "url": "/d/perfops-blokus-use",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Application dashboard",
+      "url": "/d/perfops-blokus-app",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "SLI / SLO dashboard",
+      "url": "/d/perfops-blokus-slo",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
+    }
+  ],
+  "panels": [
+    {
+      "type": "row",
+      "id": 1,
+      "title": "FAILED REQUEST ATTRIBUTION (Top 10 over selected range)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "type": "text",
+      "id": 2,
+      "title": "",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Why five Top-10 panels instead of one**\n\n- **Top IPs:** One IP with far more errors than the rest points to a single attacker or broken client (also check `429` rate limit hits).\n- **Top ASNs:** Catches distributed attacks spread across many IPs owned by the same hosting provider or network—where per-IP rate limiting misses the aggregate volume.\n- **Top Countries:** Highlights sudden error spikes from regions where you have no expected players.\n- **Top User Agents:** Spots automated tools (`sqlmap`, `python-requests`), empty strings, or outdated clients.\n- **Top Paths:** Shows what is targeted (e.g., `/api/login` for credential stuffing vs `/.env` or `/wp-admin` for vulnerability scanning).\n\n"
+      }
+    },
+    {
+      "type": "table",
+      "id": 3,
+      "title": "Top 10 IPs (failed requests)",
+      "description": "Client IPs generating the most 4xx/5xx responses in the selected time range",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(10, sum by (remote_addr)(count_over_time({job=\"nginx\", log_type=\"access\"} | json | status =~ \"$status_filter\" [$__range])))",
+          "legendFormat": "{{remote_addr}}",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Field": "Client IP",
+              "Last *": "Errors"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Client IP"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "type": "table",
+      "id": 4,
+      "title": "Top 10 ASNs (failed requests)",
+      "description": "Autonomous Systems / hosting providers generating the most 4xx/5xx responses (requires Alloy GeoIP ASN enrichment)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(10, sum by (asn_label)(count_over_time({job=\"nginx\", log_type=\"access\"} | json | status =~ \"$status_filter\" | label_format asn_label=\"{{ if .asn }}AS{{ .asn }}{{ if .as_org }} ({{ .as_org }}){{ end }}{{ else }}private / unknown{{ end }}\" [$__range])))",
+          "legendFormat": "{{asn_label}}",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Field": "ASN",
+              "Last *": "Errors"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "ASN"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "type": "table",
+      "id": 5,
+      "title": "Top 10 Countries (failed requests)",
+      "description": "Countries generating the most 4xx/5xx responses (requires Alloy GeoIP Country enrichment)",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 19
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(10, sum by (country_label)(count_over_time({job=\"nginx\", log_type=\"access\"} | json | status =~ \"$status_filter\" | label_format country_label=\"{{ if .country }}{{ .country }}{{ if .country_name }} ({{ .country_name }}){{ end }}{{ else }}private / unknown{{ end }}\" [$__range])))",
+          "legendFormat": "{{country_label}}",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Field": "Country",
+              "Last *": "Errors"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Country"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "type": "table",
+      "id": 6,
+      "title": "Top 10 User Agents (failed requests)",
+      "description": "User-Agent strings generating the most 4xx/5xx responses",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 19
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(10, sum by (ua_label)(count_over_time({job=\"nginx\", log_type=\"access\"} | json | status =~ \"$status_filter\" | label_format ua_label=\"{{ if .http_user_agent }}{{ .http_user_agent }}{{ else }}(empty){{ end }}\" [$__range])))",
+          "legendFormat": "{{ua_label}}",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Field": "User-Agent",
+              "Last *": "Errors"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "User-Agent"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "type": "table",
+      "id": 7,
+      "title": "Top 10 Paths (failed requests)",
+      "description": "Normalized request paths (query strings stripped) generating the most 4xx/5xx responses",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "expr": "topk(10, sum by (clean_path)(count_over_time({job=\"nginx\", log_type=\"access\"} | json | status =~ \"$status_filter\" | label_format clean_path=\"{{ if .path }}{{ .path }}{{ else }}{{ regexReplaceAll `\\?.*$` .request_uri `` }}{{ end }}\" [$__range])))",
+          "legendFormat": "{{clean_path}}",
+          "refId": "A",
+          "editorMode": "code",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "reduce",
+          "options": {
+            "reducers": [
+              "lastNotNull"
+            ],
+            "mode": "seriesToRows"
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "fields": {},
+            "sort": [
+              {
+                "field": "Last *",
+                "desc": true
+              }
+            ]
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "renameByName": {
+              "Field": "Path",
+              "Last *": "Errors"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Path"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Errors"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    }
+  ]
+}

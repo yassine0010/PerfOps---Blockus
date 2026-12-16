@@ -151,6 +151,15 @@
       "targetBlank": false,
       "includeVars": false,
       "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Security & Attack Attribution",
+      "url": "/d/perfops-blokus-security",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true
     }
   ],
   "panels": [

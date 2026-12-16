@@ -21,6 +21,48 @@ loki.source.file "nginx_error" {
 
 loki.source.file "nginx_access" {
   targets    = local.file_match.nginx_access.targets
+  forward_to = [loki.process.nginx_access_geoip.receiver]
+}
+
+loki.process "nginx_access_geoip" {
+  stage.json {
+    expressions = {
+      remote_addr = "remote_addr",
+      request_uri = "request_uri",
+    }
+  }
+
+  // Strip query string (?...) so scanners hitting /.env?a=1 and /.env?a=2 group together
+  stage.regex {
+    source     = "request_uri"
+    expression = "^(?P<path>[^?]+)"
+  }
+
+  // GeoIP & ASN enrichment (requires GeoLite2-Country.mmdb & GeoLite2-ASN.mmdb)
+  stage.geoip {
+    db      = "/etc/alloy/geoip/GeoLite2-Country.mmdb"
+    source  = "remote_addr"
+    db_type = "country"
+  }
+
+  stage.geoip {
+    db      = "/etc/alloy/geoip/GeoLite2-ASN.mmdb"
+    source  = "remote_addr"
+    db_type = "asn"
+  }
+
+  // Store high-cardinality GeoIP/ASN/path fields in Loki 3.x structured metadata
+  // instead of stream labels to avoid index cardinality explosion.
+  stage.structured_metadata {
+    values = {
+      country      = "geoip_country_code",
+      country_name = "geoip_country_name",
+      asn          = "geoip_autonomous_system_number",
+      as_org       = "geoip_autonomous_system_organization",
+      path         = "path",
+    }
+  }
+
   forward_to = [loki.write.default.receiver]
 }
 
