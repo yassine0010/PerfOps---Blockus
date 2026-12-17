@@ -34,7 +34,7 @@ PerfOps - Blockus/
 ├── SLOs.md                                  # 30-day SLO targets, error budgets, and burn-rate alerts
 ├── SLI_MEASUREMENT_GUIDE.md                 # End-to-end SLI instrumentation & PromQL guide
 ├── Custom_App_metrics_Measurement_Guide.md  # Non-SLI runtime, WS, game engine, and client metrics
-├── SECURITY_SETUP_GUIDE.md                  # ModSecurity v3 + OWASP CRS + MaxMind GeoIP setup guide
+├── SECURITY_SETUP_GUIDE.md                  # ModSecurity WAF, GeoIP, Fail2Ban & auditd VM setup guide
 ├── nginx.conf                               # Production Nginx proxy, TLS, WAF, rate limits, /stub_status
 ├── package.json                             # Root orchestration scripts (dev, build, k6, flamegraph)
 │

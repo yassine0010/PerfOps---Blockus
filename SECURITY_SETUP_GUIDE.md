@@ -1,8 +1,10 @@
-# PerfOps Blokus — Security Setup Guide (ModSecurity + OWASP CRS + GeoIP)
+# PerfOps Blokus — Security Setup Guide (ModSecurity + OWASP CRS + GeoIP + Fail2Ban + auditd)
 
 Step-by-step setup on an **Ubuntu / Debian Linux VM** for:
 1. **Nginx WAF:** ModSecurity v3 + OWASP Core Rule Set (CRS)
 2. **GeoIP / ASN Enrichment:** MaxMind GeoLite2 + `geoipupdate` auto-updates → Grafana Alloy → Loki
+3. **Host Intrusion Prevention (`Fail2Ban`):** SSH brute-force protection + automatic IP banning for Nginx rate limits, ModSecurity WAF blocks, and JSON access-log auth/scanner abuse
+4. **Linux Kernel Auditing (`auditd`):** File integrity & syscall monitoring for identity changes, SSH tampering, persistence, kernel modules, and audit tampering
 
 ---
 
@@ -242,3 +244,194 @@ cat /etc/cron.d/geoipupdate
 1. In Grafana, import the Security & Attack Attribution dashboard from `Dashboards/`.
 2. Select your Loki datasource (`${loki}`).
 3. Note: Private/LAN/k6 IPs (`127.0.0.1`, `192.168.x.x`, `10.x.x.x`) have no public country or ASN and will show as `private / unknown` in **Top 10 ASNs** and **Top 10 Countries**.
+
+---
+
+## Part 5: Intrusion Prevention (`Fail2Ban`)
+
+Fail2Ban monitors SSH and Nginx logs (`/var/log/nginx/error.log` and `/var/log/nginx/access.log`) and automatically bans abusive source IPs at the firewall level.
+
+> **Important (`json_analytics` format):** `nginx.conf` writes `/var/log/nginx/access.log` as JSON rather than Nginx combined format, so stock `nginx-botsearch` / `nginx-http-auth` filters will not match it. The custom filters below match `json_analytics` directly.
+
+### 5.1 Install Fail2Ban
+```bash
+sudo apt-get update
+sudo apt-get install -y fail2ban python3-systemd
+```
+*(Installing `python3-systemd` lets Fail2Ban read SSH logs from the systemd journal on Ubuntu 22.04/24.04+ even when `/var/log/auth.log` is not present.)*
+
+### 5.2 Create custom Nginx / ModSecurity filters
+
+1. **ModSecurity 403 block filter** (`/etc/fail2ban/filter.d/blokus-modsec.conf`, reads `/var/log/nginx/error.log`):
+   ```bash
+   sudo tee /etc/fail2ban/filter.d/blokus-modsec.conf > /dev/null <<'EOF'
+   [Definition]
+   failregex = ^.*\[(?:error|warn)\] \d+#\d+: \*\d+ \[client <HOST>\] ModSecurity: Access denied with code (?:403|400|406)\b
+   ignoreregex =
+   EOF
+   ```
+
+2. **Auth brute-force / 429 burst filter** (`/etc/fail2ban/filter.d/blokus-json-auth.conf`, reads JSON `/var/log/nginx/access.log`):
+   ```bash
+   sudo tee /etc/fail2ban/filter.d/blokus-json-auth.conf > /dev/null <<'EOF'
+   [Definition]
+   datepattern = "time_local":"%%d/%%b/%%Y:%%H:%%M:%%S %%z"
+   failregex = "remote_addr":"<HOST>","request_method":"POST","request_uri":"/api/(?:login|register)(?:\?[^"]*)?","status":"(?:401|429)"
+   ignoreregex =
+   EOF
+   ```
+
+3. **Vulnerability scanner filter** (`/etc/fail2ban/filter.d/blokus-json-scanner.conf`, reads JSON `/var/log/nginx/access.log` while excluding legitimate unknown `/api/profile/:id` 404 lookups):
+   ```bash
+   sudo tee /etc/fail2ban/filter.d/blokus-json-scanner.conf > /dev/null <<'EOF'
+   [Definition]
+   datepattern = "time_local":"%%d/%%b/%%Y:%%H:%%M:%%S %%z"
+   failregex = "remote_addr":"<HOST>","request_method":"(?:GET|POST|HEAD)","request_uri":"[^"]*","status":"(?:403|404)"
+   ignoreregex = "request_uri":"/api/profile/[^"]*","status":"404"
+   EOF
+   ```
+
+### 5.3 Configure `/etc/fail2ban/jail.local`
+Never edit `/etc/fail2ban/jail.conf` directly; put overrides in `/etc/fail2ban/jail.local`.
+
+> **Before enabling:** Add your admin IP (and any remote k6 load-generator IP) to `ignoreip` so you do not ban yourself during load tests or troubleshooting. If your VM uses UFW instead of plain iptables/nftables, set `banaction = ufw` under `[DEFAULT]`.
+
+```bash
+sudo tee /etc/fail2ban/jail.local > /dev/null <<'EOF'
+[DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
+bantime = 1h
+findtime = 10m
+maxretry = 5
+bantime.increment = true
+bantime.factor = 2
+bantime.maxtime = 24h
+
+[sshd]
+enabled = true
+port = ssh
+backend = systemd
+maxretry = 5
+findtime = 10m
+bantime = 1h
+
+# Built-in filter matching nginx.conf `limit_req_log_level error;`
+[nginx-limit-req]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/error.log
+findtime = 2m
+maxretry = 10
+bantime = 30m
+
+[blokus-modsec]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/error.log
+findtime = 10m
+maxretry = 3
+bantime = 2h
+
+[blokus-json-auth]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/access.log
+findtime = 10m
+maxretry = 10
+bantime = 1h
+
+[blokus-json-scanner]
+enabled = true
+port = http,https
+logpath = /var/log/nginx/access.log
+findtime = 5m
+maxretry = 25
+bantime = 1h
+EOF
+```
+
+### 5.4 Validate filters, enable, and verify Fail2Ban
+```bash
+# Test filter regexes against live logs before starting
+sudo fail2ban-regex /var/log/nginx/error.log /etc/fail2ban/filter.d/blokus-modsec.conf
+sudo fail2ban-regex /var/log/nginx/access.log /etc/fail2ban/filter.d/blokus-json-auth.conf
+sudo fail2ban-regex /var/log/nginx/access.log /etc/fail2ban/filter.d/blokus-json-scanner.conf
+
+# Enable and start service
+sudo systemctl enable --now fail2ban
+sudo fail2ban-client status
+sudo fail2ban-client status sshd
+sudo fail2ban-client status blokus-modsec
+```
+To unban a test IP manually:
+```bash
+sudo fail2ban-client set <JAIL_NAME> unbanip <IP_ADDRESS>
+```
+
+---
+
+## Part 6: Linux Kernel Auditing (`auditd`)
+
+`auditd` records kernel-level file modifications and privileged syscalls to `/var/log/audit/audit.log` for tampering, privilege escalation, and persistence detection.
+
+### 6.1 Install and enable `auditd`
+```bash
+sudo apt-get update
+sudo apt-get install -y auditd audispd-plugins
+sudo systemctl enable --now auditd
+```
+
+### 6.2 Ensure watched directories exist
+`augenrules --load` expects every watched directory path (`-w`) to exist on disk. Create `/root/.ssh/` and `/var/spool/cron/` if not already initialized:
+```bash
+sudo install -d -m 700 /root/.ssh
+sudo install -d -m 755 /var/spool/cron
+```
+
+### 6.3 Deploy Blokus `auditd` rules
+Save the rules to `/etc/audit/rules.d/10-blokus-security.rules` (check `ls -la /etc/audit/rules.d/` first to confirm no conflicting `.rules` files are needed, since `-D` clears prior rules):
+```bash
+sudo tee /etc/audit/rules.d/10-blokus-security.rules > /dev/null <<'EOF'
+-D
+-b 8192
+
+## 1. Someone changed accounts or sudo rights
+-w /etc/passwd -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/sudoers -p wa -k identity
+-w /etc/sudoers.d/ -p wa -k identity
+
+## 2. SSH keys or SSH config changed (backdoor access)
+-w /etc/ssh/sshd_config -p wa -k ssh_change
+-w /root/.ssh/ -p wa -k ssh_change
+
+## 3. Persistence via scheduled jobs or services
+-w /etc/crontab -p wa -k persistence
+-w /etc/cron.d/ -p wa -k persistence
+-w /var/spool/cron/ -p wa -k persistence
+-w /etc/systemd/system/ -p wa -k persistence
+
+## 4. Kernel module loaded (rootkit sign)
+-a always,exit -F arch=b64 -S init_module,finit_module -k modules
+
+## 5. Someone touching the audit system itself
+-w /etc/audit/ -p wa -k audit_tamper
+EOF
+```
+
+### 6.4 Load and verify active kernel rules
+```bash
+sudo augenrules --load
+sudo auditctl -l
+sudo auditctl -s
+```
+Confirm `auditctl -l` prints all 12 rules (`identity`, `ssh_change`, `persistence`, `modules`, `audit_tamper`) and `auditctl -s` reports `enabled 1` and `backlog_limit 8192`.
+
+### 6.5 Query audit events by key
+```bash
+sudo ausearch -k identity -i
+sudo ausearch -k ssh_change -i
+sudo ausearch -k persistence -i
+sudo ausearch -k modules -i
+sudo ausearch -k audit_tamper -i
+```
