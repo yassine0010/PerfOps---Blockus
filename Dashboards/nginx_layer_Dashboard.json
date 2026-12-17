@@ -92,17 +92,17 @@
         "label": "Nginx FD limit",
         "description": "worker_rlimit_nofile (or ulimit -n) for Nginx. Set to 0 to hide the limit line.",
         "type": "textbox",
-        "query": "1024",
+        "query": "2048",
         "hide": 2,
         "current": {
-          "text": "1024",
-          "value": "1024"
+          "text": "2048",
+          "value": "2048"
         },
         "options": [
           {
             "selected": true,
-            "text": "1024",
-            "value": "1024"
+            "text": "2048",
+            "value": "2048"
           }
         ]
       }
