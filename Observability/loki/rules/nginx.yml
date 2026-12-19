@@ -16,7 +16,7 @@ groups:
             and verifying /health on 127.0.0.1:3001/3002, then diagnose why the backend
             stopped responding. Check: nginx_layer_Dashboard ("Error log events by pattern"
             and "Recent error log lines").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#noliveupstreams"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#noliveupstreams"
 
       - alert: NginxUpstreamErrors
         expr: sum(count_over_time({job="nginx", log_type="error"} |~ "upstream timed out|Connection refused" [5m])) > 5
@@ -32,7 +32,7 @@ groups:
             First action: inspect the recent Nginx error log lines to see whether 3001
             or 3002 is refusing connections or timing out. Check: nginx_layer_Dashboard
             ("Error log events by pattern" and "$upstream_response_time p50 / p95 / p99").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#nginxupstreamerrors"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#nginxupstreamerrors"
 
       - alert: Nginx5xx
         expr: sum(rate({job="nginx", log_type="access"} | json | status =~ "5.." [5m])) > 0.05
@@ -47,4 +47,4 @@ groups:
             First action: check which 5xx status codes are occurring and correlate with
             Nginx error logs and Node.js backend health. Check: nginx_layer_Dashboard
             ("5xx per second by status code" and "Requests per second by status class").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#nginx5xx"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#nginx5xx"

@@ -16,7 +16,7 @@ groups:
             verify login_limit rate limiting is enforcing 429s. Check:
             Security_WAF_Dashboard ("Top 10 IPs (failed requests)" and
             "Top 10 Paths (failed requests)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#loginfailuresspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#loginfailuresspike"
 
       - alert: ScannerSpike
         expr: sum(count_over_time({job="nginx", log_type="access"} | json | status="404" [5m])) > 100
@@ -33,7 +33,7 @@ groups:
             is impacting Nginx worker capacity. Check: Security_WAF_Dashboard
             ("Top 10 Paths (failed requests)" and "Top 10 IPs (failed requests)") and
             nginx_layer_Dashboard ("4xx per second by status code").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#scannerspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#scannerspike"
 
       - alert: RateLimitSpike
         expr: sum(count_over_time({job="nginx", log_type="access"} | json | status="429" [5m])) > 50 or sum(count_over_time({job="nginx", log_type="error"} |= "limiting requests" [5m])) > 50
@@ -50,7 +50,7 @@ groups:
             overly tight thresholds affecting legitimate users. Check:
             Security_WAF_Dashboard ("Top 10 IPs (failed requests)") and
             nginx_layer_Dashboard ("4xx per second by status code").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#ratelimitspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#ratelimitspike"
 
       - alert: ModSecBlocksSpike
         expr: 'sum(count_over_time({job="nginx", log_type="error"} |= "ModSecurity: Access denied" [10m])) > 20'
@@ -67,4 +67,4 @@ groups:
             401/403 paths and source IPs. Check: Security_WAF_Dashboard
             ("Top 10 IPs (failed requests)" filtered to "401/403 (Auth & WAF)") and
             nginx_layer_Dashboard ("Recent error log lines").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#modsecblocksspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#modsecblocksspike"

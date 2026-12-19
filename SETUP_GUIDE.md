@@ -269,20 +269,16 @@ sudo chmod 600 *
 
 #### B2. Start Alertmanager and reload the others
 
-1. Set `<RUNBOOK_BASE_URL>` in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` to your repository or documentation base URL (for example, `https://github.com/<ORG>/<REPO>/blob/main`) so alert notifications link directly to [`docs/runbooks.md`](docs/runbooks.md):
-   ```bash
-   cd /var/www/blokus
-   sed -i 's|<RUNBOOK_BASE_URL>|https://github.com/<ORG>/<REPO>/blob/main|g' \
-     Observability/prometheus/rules/*.yml Observability/loki/rules/*.yml
-   ```
-2. Start Alertmanager and restart Prometheus and Loki so both pick up the mounted rule files and Alertmanager endpoint:
+*(Rule `runbook` annotations in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` already point to `https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#<alertname>`; update them if deploying from a fork or different branch.)*
+
+1. Start Alertmanager and restart Prometheus and Loki so both pick up the mounted rule files and Alertmanager endpoint:
    ```bash
    cd /var/www/blokus/Observability
    docker compose up -d alertmanager
    docker compose restart prometheus loki
    ```
    > **Note:** If `prometheus` or `loki` were started before these `docker-compose.yml` mount and command updates, run `docker compose up -d alertmanager prometheus loki` instead so Compose recreates those containers with the new rule mounts and `-config.file=/etc/loki/loki-config.yml`.
-3. Verify Alertmanager health, loaded rule groups, and active `Watchdog` heartbeat:
+2. Verify Alertmanager health, loaded rule groups, and active `Watchdog` heartbeat:
    ```bash
    curl -s http://127.0.0.1:9093/-/healthy
    curl -s http://127.0.0.1:9090/api/v1/rules | head -c 400

@@ -15,7 +15,7 @@ groups:
             non-critical processes or restarting the heaviest leaking service/container,
             then inspect top memory consumers. Check: OS_Layer_Dashboard ("U · available (free -m)"
             and "U · Top 10 RAM usage (processes)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#memorylow"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#memorylow"
 
       - alert: OOMKill
         expr: increase(node_vmstat_oom_kill[5m]) > 0
@@ -31,7 +31,7 @@ groups:
             blokus-app, Prometheus, and Loki are running and restarting any killed
             service, then inspect dmesg for the victim process. Check: OS_Layer_Dashboard
             ("E · OOM kills (dmesg | grep -i killed)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#oomkill"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#oomkill"
 
       - alert: DiskFull
         expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes < 0.10
@@ -47,7 +47,7 @@ groups:
             partition (ignore read-only squashfs/snap mounts) and immediately free space
             by rotating/truncating large logs or pruning unused Docker images before
             investigating root cause. Check: OS_Layer_Dashboard ("U · Use% (df -h) per partition").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#diskfull"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#diskfull"
 
       - alert: DiskFullSoon
         expr: predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"}[1h], 4*3600) < 0
@@ -62,7 +62,7 @@ groups:
             First action: restore capacity headroom by identifying and clearing rapidly
             growing log files, CPU profiles, or Prometheus/Loki blocks, then pinpoint
             the growth source. Check: OS_Layer_Dashboard ("S · Hours until full (6 h trend)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#diskfullsoon"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#diskfullsoon"
 
       - alert: InodesLow
         expr: node_filesystem_files_free / node_filesystem_files < 0.10
@@ -79,7 +79,7 @@ groups:
             remove stale temp/cache/session files to restore inode availability before
             investigating what created the small files. Check: OS_Layer_Dashboard
             ("U · Inodes (df -i) used per partition").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#inodeslow"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#inodeslow"
 
       - alert: SwapOutActive
         expr: rate(node_vmstat_pswpout[5m]) > 0
@@ -94,7 +94,7 @@ groups:
             Node.js event loop and database latency. First action: identify the top RAM
             consumers on the host and plan memory reduction or swap/instance sizing.
             Check: OS_Layer_Dashboard ("S · si / so" and "U · Swap used (free -m)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#swapoutactive"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#swapoutactive"
 
       - alert: CPUPressure
         expr: rate(node_pressure_cpu_waiting_seconds_total[5m]) > 0.2
@@ -109,4 +109,4 @@ groups:
             for CPU slices. First action: inspect top CPU-consuming process groups and
             check whether traffic spikes or background jobs are saturating host cores.
             Check: OS_Layer_Dashboard ("S · PSI (/proc/pressure/cpu)" and "U · Top 10 CPU usage (processes)").
-          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#cpupressure"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#cpupressure"
