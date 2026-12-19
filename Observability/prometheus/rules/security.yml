@@ -15,7 +15,7 @@ groups:
             First action: correlate the kick spike with Nginx access logs to identify
             offending source IPs and confirm rate limiting is containing them. Check:
             App_Layer_Dashboard ("Disconnects per second by close code").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#wskicksspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#wskicksspike"
 
       - alert: RejectedMovesSpike
         expr: sum(increase(blokus_moves_rejected_by_reason_total{reason=~"anti_replay|not_your_turn"}[10m])) > 20
@@ -30,4 +30,4 @@ groups:
             buggy client retrying out-of-turn moves. First action: verify whether legitimate
             players are hitting turn-race bugs or a client is spamming PLACE_PIECE frames.
             Check: App_Layer_Dashboard ("Rejected moves per second by reason").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#rejectedmovesspike"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#rejectedmovesspike"

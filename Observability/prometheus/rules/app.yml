@@ -15,7 +15,7 @@ groups:
             CPU usage, and capture an on-demand V8 CPU profile (/api/debug/profile/start)
             if needed. Check: App_Layer_Dashboard ("Event loop lag p99" and
             "Connections vs event loop lag").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#eventlooplag"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#eventlooplag"
 
       - alert: NodeCPUSaturated
         expr: rate(process_cpu_seconds_total{job="blokus-app"}[5m]) > 0.8
@@ -30,7 +30,7 @@ groups:
             stalls and move latency spikes. First action: check active rooms/connections
             and capture a short V8 CPU profile to locate hot JS paths (e.g., bot solver
             or serialization loops). Check: App_Layer_Dashboard ("Process CPU (1 core = 100%)").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#nodecpusaturated"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#nodecpusaturated"
 
       - alert: RSSGrowing
         expr: predict_linear(process_resident_memory_bytes{job="blokus-app"}[6h], 6*3600) > 0.8 * scalar(node_memory_MemTotal_bytes{instance="blokus-vm"})
@@ -46,7 +46,7 @@ groups:
             compare RSS growth against V8 heap and active room counts, and plan a graceful
             restart if memory nears critical thresholds. Check: App_Layer_Dashboard
             ("RSS vs heap").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#rssgrowing"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#rssgrowing"
 
       - alert: HeapFloorGrowing
         expr: min_over_time(nodejs_heap_size_used_bytes[1h]) > 1.3 * min_over_time(nodejs_heap_size_used_bytes[1h] offset 6h)
@@ -62,7 +62,7 @@ groups:
             with active room/player counts to distinguish normal traffic growth from a
             retained-reference leak. Check: App_Layer_Dashboard ("Heap used / heap total"
             and "RSS vs heap").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#heapfloorgrowing"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#heapfloorgrowing"
 
       - alert: WSBufferGrowing
         expr: blokus_ws_buffered_amount_bytes > 5e6 and deriv(blokus_ws_buffered_amount_bytes[15m]) > 0
@@ -78,7 +78,7 @@ groups:
             connections and Nginx proxy/network health to see if slow consumers or
             broadcast loops are accumulating buffered frames. Check: App_Layer_Dashboard
             ("Buffered amount (slow clients)").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#wsbuffergrowing"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#wsbuffergrowing"
 
       - alert: RoomsNotReleased
         expr: sum(blokus_active_rooms) > 0 and sum(blokus_active_ws_connections) == 0
@@ -94,4 +94,4 @@ groups:
             breakdown (WAITING, IN_PROGRESS, FINISHED) and server logs for room cleanup
             errors. Check: App_Layer_Dashboard ("Active rooms by status" and
             "Active WebSocket connections").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#roomsnotreleased"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#roomsnotreleased"

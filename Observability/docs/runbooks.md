@@ -1,6 +1,6 @@
 # PerfOps Blokus — Alert Runbooks
 
-Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observability/prometheus/rules/`](../Observability/prometheus/rules/) and [`Observability/loki/rules/`](../Observability/loki/rules/).
+Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observability/prometheus/rules/`](../prometheus/rules/) and [`Observability/loki/rules/`](../loki/rules/).
 
 > **Incident Policy for `page`-Severity Alerts:** Restore player-facing service **first** and capture minimal volatile evidence only if safe to do so without delaying recovery; perform deep root-cause diagnosis **second** once availability is restored.
 

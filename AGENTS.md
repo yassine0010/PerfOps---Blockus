@@ -11,7 +11,7 @@
 - **Frontend (`client/`):** React 19, TypeScript 5.7, Vite 6.1, Vanilla CSS (warm light mobile-first layout, `max-width: 480px`), `lucide-react`, `canvas-confetti`, and procedural Web Audio API sound effects.
 - **Backend (`server/`):** Node.js, Express 4.21, `ws` 8.18 (WebSockets), `better-sqlite3` 13.0, `prom-client` 15.1, and `tsx` 4.19.
 - **Shared Engine (`shared/`):** Isomorphic TypeScript rules engine imported by the React client, Node.js server, and k6 load tests.
-- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Prometheus/Alertmanager/Exporters + Loki + Grafana Alloy GeoIP/ASN + Grafana (`Observability/`), 5 Grafana dashboards (`Dashboards/`), 31 alert runbooks (`docs/runbooks.md`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
+- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Prometheus/Alertmanager/Exporters + Loki + Grafana Alloy GeoIP/ASN + Grafana (`Observability/`), 5 Grafana dashboards (`Dashboards/`), 31 alert runbooks (`Observability/docs/runbooks.md`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
 
 ### Core Architectural Decisions:
 1. **Decoupled Client-Server:** WebSockets (`/ws` on port `3001`, proxied by Vite in dev on `:3000` and Nginx in production) drive real-time game state; Express HTTP REST handles authentication, profiles, leaderboards, client telemetry beacons (`/api/metrics/*`), Prometheus `/metrics`, and guarded V8 profiling (`/api/debug/profile/*`).
@@ -45,12 +45,11 @@ PerfOps - Blockus/
 │   ├── OS_Layer_Dashboard.json          # Host OS layer (USE Method)
 │   └── Security_WAF_Dashboard.json      # ModSecurity/WAF attribution via Loki + GeoIP
 │
-├── docs/
-│   ├── observability-alerting-report.md # Observability, alerting & SLO math report
-│   └── runbooks.md                      # Runbooks for all 31 Prometheus & Loki alerts
-│
 ├── Observability/                   # Containerized metrics, logs, alerting & visualization
 │   ├── alertmanager/alertmanager.yml    # Routing (PagerDuty, Slack Ops/Security, Watchdog)
+│   ├── docs/
+│   │   ├── observability-alerting-report.md # Observability, alerting & SLO math report
+│   │   └── runbooks.md                      # Runbooks for all 31 Prometheus & Loki alerts
 │   ├── grafana/provisioning/datasources/ # Auto-provisioned Prometheus & Loki datasources
 │   ├── loki/
 │   │   ├── loki-config.yml              # Loki 3.4.2 single-tenant config + local Ruler -> :9093
@@ -185,7 +184,7 @@ Non-SLI diagnostics (Node.js runtime metrics, `blokus_active_ws_connections`, `b
 ### Alerting & Runbooks:
 - **Alertmanager (`127.0.0.1:9093`):** Configured in [`Observability/alertmanager/alertmanager.yml`](Observability/alertmanager/alertmanager.yml) using file-mounted secrets in `Observability/secrets/` (gitignored; provisioned on the VM per [`SETUP_GUIDE.md`](SETUP_GUIDE.md) Section 2.6). Routes `Watchdog` to Healthchecks, `severity="page"` to PagerDuty + Slack (`#blokus-alerts` via `slack-ops`), `severity="security"` to Slack (`#blokus-security` via `slack-security`), and `severity="warning"` (with `cadence="daily"` at 24h repeat) to Slack (`#blokus-alerts` via `slack-ops`).
 - **Rule Suites:** 24 PromQL rules in [`Observability/prometheus/rules/`](Observability/prometheus/rules) and 7 LogQL rules in [`Observability/loki/rules/`](Observability/loki/rules) (evaluated by Loki's local ruler in [`Observability/loki/loki-config.yml`](Observability/loki/loki-config.yml)).
-- **Runbooks:** Every alert links to its dedicated section (`## <AlertName>`) in [`docs/runbooks.md`](docs/runbooks.md).
+- **Runbooks:** Every alert links to its dedicated section (`## <AlertName>`) in [`Observability/docs/runbooks.md`](Observability/docs/runbooks.md).
 
 ---
 
@@ -225,6 +224,6 @@ lsof -ti:3001 | xargs kill -9
 2. **Preserve the shared engine invariant:** Put all board geometry, piece shapes, text sanitization, and move validation/solver logic inside [`shared/`](shared).
 3. **Respect WS protections & cooldowns:** Any bot, test client, or script interacting with `/ws` must honor `ACTION_COOLDOWNS`, the 200ms same-turn anti-replay window, the 20 msg/s rate limit, and `maxPayload: 4096`.
 4. **Keep SLI & custom metrics decoupled:** Authoritative SLIs live in [`server/src/sliMetrics.ts`](server/src/sliMetrics.ts) (plus `appCounters` in `server.ts`); internal/runtime/diagnostic metrics live in [`server/src/customMetrics.ts`](server/src/customMetrics.ts).
-5. **Keep all `.md` documentation in sync:** Preserve unrelated comments and specs, and **always update every relevant `.md` file whenever its related code, rules, protocol, metrics, alert rules, security config, or workflow changes** — including [`AGENTS.md`](AGENTS.md), [`GEMINI.md`](GEMINI.md), [`README.md`](README.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`SLIs.md`](SLIs.md), [`SLOs.md`](SLOs.md), [`SLI_MEASUREMENT_GUIDE.md`](SLI_MEASUREMENT_GUIDE.md), [`Custom_App_metrics_Measurement_Guide.md`](Custom_App_metrics_Measurement_Guide.md), [`SETUP_GUIDE.md`](SETUP_GUIDE.md), [`docs/runbooks.md`](docs/runbooks.md), [`docs/observability-alerting-report.md`](docs/observability-alerting-report.md), and [`load-test/README.md`](load-test/README.md).
+5. **Keep all `.md` documentation in sync:** Preserve unrelated comments and specs, and **always update every relevant `.md` file whenever its related code, rules, protocol, metrics, alert rules, security config, or workflow changes** — including [`AGENTS.md`](AGENTS.md), [`GEMINI.md`](GEMINI.md), [`README.md`](README.md), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`SLIs.md`](SLIs.md), [`SLOs.md`](SLOs.md), [`SLI_MEASUREMENT_GUIDE.md`](SLI_MEASUREMENT_GUIDE.md), [`Custom_App_metrics_Measurement_Guide.md`](Custom_App_metrics_Measurement_Guide.md), [`SETUP_GUIDE.md`](SETUP_GUIDE.md), [`Observability/docs/runbooks.md`](Observability/docs/runbooks.md), [`Observability/docs/observability-alerting-report.md`](Observability/docs/observability-alerting-report.md), and [`load-test/README.md`](load-test/README.md).
 
 > **Documentation Maintenance Rule:** Never leave `.md` documentation stale after a change. Whenever you modify architecture, directory layout, game rules, endpoints, metrics/SLIs/SLOs, alert rules/runbooks, Nginx/WAF rules, or scripts, update all corresponding `.md` files in the same change.

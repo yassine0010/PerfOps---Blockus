@@ -8,27 +8,27 @@ This document covers the **PerfOps Blokus** observability and alerting stack: th
 
 ### 1.1 Core Stack Inventory
 
-All monitoring, log aggregation, visualization, and alerting containers live under [`Observability/`](../Observability/) and run via [`Observability/docker-compose.yml`](../Observability/docker-compose.yml) using `network_mode: host` bound strictly to `127.0.0.1` so internal telemetry is never exposed publicly.
+All monitoring, log aggregation, visualization, and alerting containers live under [`Observability/`](../) and run via [`Observability/docker-compose.yml`](../docker-compose.yml) using `network_mode: host` bound strictly to `127.0.0.1` so internal telemetry is never exposed publicly.
 
 | Component / Tool | Loopback Address | Image / Source | Role & Configuration |
 | :--- | :--- | :--- | :--- |
-| **Blokus Node.js Backend** | `127.0.0.1:3001` | [`server/src/server.ts`](../server/src/server.ts) | Exposes Prometheus `GET /metrics` combining SLI-1..6 counters/histograms ([`sliMetrics.ts`](../server/src/sliMetrics.ts)) and Node runtime / WS / room / rejection-reason metrics ([`customMetrics.ts`](../server/src/customMetrics.ts)). |
-| **Nginx Proxy & Stub Status** | `:80`, `:443`, `127.0.0.1:8080` | [`nginx.conf`](../nginx.conf) | Blocks public `/metrics` and `/api/debug/profile/` (`403`), logs JSON access logs + error logs to `/var/log/nginx/`, and exposes `/stub_status` on `127.0.0.1:8080`. |
-| **Prometheus** | `127.0.0.1:9090` | `prom/prometheus:latest` | [`Observability/prometheus.yml`](../Observability/prometheus.yml) — `10s` scrape & evaluation intervals, `35d` TSDB retention (to cover `30d` SLO dashboards), evaluates 5 rule files under [`Observability/prometheus/rules/`](../Observability/prometheus/rules/). |
+| **Blokus Node.js Backend** | `127.0.0.1:3001` | [`server/src/server.ts`](../../server/src/server.ts) | Exposes Prometheus `GET /metrics` combining SLI-1..6 counters/histograms ([`sliMetrics.ts`](../../server/src/sliMetrics.ts)) and Node runtime / WS / room / rejection-reason metrics ([`customMetrics.ts`](../../server/src/customMetrics.ts)). |
+| **Nginx Proxy & Stub Status** | `:80`, `:443`, `127.0.0.1:8080` | [`nginx.conf`](../../nginx.conf) | Blocks public `/metrics` and `/api/debug/profile/` (`403`), logs JSON access logs + error logs to `/var/log/nginx/`, and exposes `/stub_status` on `127.0.0.1:8080`. |
+| **Prometheus** | `127.0.0.1:9090` | `prom/prometheus:latest` | [`Observability/prometheus.yml`](../prometheus.yml) — `10s` scrape & evaluation intervals, `35d` TSDB retention (to cover `30d` SLO dashboards), evaluates 5 rule files under [`Observability/prometheus/rules/`](../prometheus/rules/). |
 | **Node Exporter** | `127.0.0.1:9100` | `prom/node-exporter:latest` | Runs with `pid: host`, reads `/proc`, `/sys`, `/` (`/rootfs`), exposes USE-method host metrics (CPU, PSI, memory/swap/OOM, disk I/O, filesystems, inodes, network/TCP). |
-| **Process Exporter** | `127.0.0.1:9256` | `ncabatoff/process-exporter:latest` | [`Observability/process-exporter.yml`](../Observability/process-exporter.yml) — runs with `pid: host` + `SYS_PTRACE` and `DAC_READ_SEARCH` capabilities so `open_filedesc` works across host UIDs (`www-data`); groups `nginx`, `blokus-node`, `node`, `prometheus`, `loki`, `alloy`, `grafana`, `fail2ban`, plus `{{.Comm}}`. |
+| **Process Exporter** | `127.0.0.1:9256` | `ncabatoff/process-exporter:latest` | [`Observability/process-exporter.yml`](../process-exporter.yml) — runs with `pid: host` + `SYS_PTRACE` and `DAC_READ_SEARCH` capabilities so `open_filedesc` works across host UIDs (`www-data`); groups `nginx`, `blokus-node`, `node`, `prometheus`, `loki`, `alloy`, `grafana`, `fail2ban`, plus `{{.Comm}}`. |
 | **Nginx Prometheus Exporter** | `127.0.0.1:9113` | `nginx/nginx-prometheus-exporter:latest` | Scrapes `http://127.0.0.1:8080/stub_status` and exposes `nginx_up`, `nginx_connections_active`, `nginx_connections_accepted`, `nginx_connections_handled`. |
-| **Grafana Alloy** | `127.0.0.1:12345` | `grafana/alloy:latest` | [`Observability/config.alloy`](../Observability/config.alloy) — tails `/var/log/nginx/access.log` and `error.log`, strips query strings (`path`), enriches `remote_addr` using `/var/lib/geoip/GeoLite2-{Country,ASN}.mmdb` as Loki structured metadata, and pushes to Loki. |
-| **Loki + Local Ruler** | `127.0.0.1:3100` | `grafana/loki:3.4.2` | [`Observability/loki/loki-config.yml`](../Observability/loki/loki-config.yml) — single-tenant (`auth_enabled: false`), TSDB `v13` filesystem store, local `ruler` reading `/loki/rules/fake/*.yml` (mounted from [`Observability/loki/rules/`](../Observability/loki/rules/)) and sending firing alerts to Alertmanager v2 API (`http://127.0.0.1:9093`). |
-| **Alertmanager** | `127.0.0.1:9093` | `prom/alertmanager:v0.35.1` | [`Observability/alertmanager/alertmanager.yml`](../Observability/alertmanager/alertmanager.yml) — deduplicates, groups, throttles, and routes alerts from Prometheus and Loki to PagerDuty, Slack (`#blokus-alerts` / `#blokus-security`), and Healthchecks using file-mounted secrets in `Observability/secrets/`. |
-| **Grafana** | `127.0.0.1:3000` | `grafana/grafana:latest` | Auto-provisions `Prometheus` (`http://127.0.0.1:9090`, default, `timeInterval: 10s`) and `Loki` (`http://127.0.0.1:3100`) via [`datasources.yml`](../Observability/grafana/provisioning/datasources/datasources.yml); visualizes the 5 dashboards in [`Dashboards/`](../Dashboards/). |
+| **Grafana Alloy** | `127.0.0.1:12345` | `grafana/alloy:latest` | [`Observability/config.alloy`](../config.alloy) — tails `/var/log/nginx/access.log` and `error.log`, strips query strings (`path`), enriches `remote_addr` using `/var/lib/geoip/GeoLite2-{Country,ASN}.mmdb` as Loki structured metadata, and pushes to Loki. |
+| **Loki + Local Ruler** | `127.0.0.1:3100` | `grafana/loki:3.4.2` | [`Observability/loki/loki-config.yml`](../loki/loki-config.yml) — single-tenant (`auth_enabled: false`), TSDB `v13` filesystem store, local `ruler` reading `/loki/rules/fake/*.yml` (mounted from [`Observability/loki/rules/`](../loki/rules/)) and sending firing alerts to Alertmanager v2 API (`http://127.0.0.1:9093`). |
+| **Alertmanager** | `127.0.0.1:9093` | `prom/alertmanager:v0.35.1` | [`Observability/alertmanager/alertmanager.yml`](../alertmanager/alertmanager.yml) — deduplicates, groups, throttles, and routes alerts from Prometheus and Loki to PagerDuty, Slack (`#blokus-alerts` / `#blokus-security`), and Healthchecks using file-mounted secrets in `Observability/secrets/`. |
+| **Grafana** | `127.0.0.1:3000` | `grafana/grafana:latest` | Auto-provisions `Prometheus` (`http://127.0.0.1:9090`, default, `timeInterval: 10s`) and `Loki` (`http://127.0.0.1:3100`) via [`datasources.yml`](../grafana/provisioning/datasources/datasources.yml); visualizes the 5 dashboards in [`Dashboards/`](../../Dashboards/). |
 | **External Notification Endpoints** | Outbound HTTPS | PagerDuty, Slack, Healthchecks.io | PagerDuty Events v2 (`severity="page"`), Slack `#blokus-alerts` (`warning` + `page`), Slack `#blokus-security` (`severity="security"`), and Healthchecks (`Watchdog` heartbeat). |
 
-### 1.2 Runbooks Explanation (`docs/runbooks.md`)
+### 1.2 Runbooks Explanation (`Observability/docs/runbooks.md`)
 
-[`docs/runbooks.md`](runbooks.md) contains **31 incident response sections** — one for every Prometheus (24) and Loki (7) alert rule.
+[`Observability/docs/runbooks.md`](runbooks.md) contains **31 incident response sections** — one for every Prometheus (24) and Loki (7) alert rule.
 
-* **1:1 Anchor Linking:** Every rule's `runbook` annotation points to `https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#<alertname-in-lowercase>`. Because every section heading is `## <AlertName>` (matching GitHub's lowercase anchor generation), clicking `Runbook` in PagerDuty or Slack jumps directly to that exact alert's procedure.
+* **1:1 Anchor Linking:** Every rule's `runbook` annotation points to `https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#<alertname-in-lowercase>`. Because every section heading is `## <AlertName>` (matching GitHub's lowercase anchor generation), clicking `Runbook` in PagerDuty or Slack jumps directly to that exact alert's procedure.
 * **Standardized 5-Field Template:** Every section follows:
   1. `**What it means:**` — Plain-language meaning and user impact.
   2. `**Check first:**` — Exact Grafana dashboard & panel names to inspect immediately.
@@ -65,6 +65,10 @@ flowchart LR
         Grafana["Grafana :3000 (SSH Tunnel)"]
     end
 
+    subgraph Docs["GitHub Runbooks (Observability/docs/runbooks.md)"]
+        Runbooks["31 Alert Runbooks (#alertname-in-lowercase)"]
+    end
+
     subgraph Notify["External Notification Channels"]
         HC["Healthchecks.io (Watchdog)"]
         PD["PagerDuty Events v2"]
@@ -90,14 +94,18 @@ flowchart LR
     Prom -->|"PromQL"| Grafana
     Loki -->|"LogQL"| Grafana
 
-    Prom -->|"24 rules -> v1/v2"| AM
-    Loki -->|"7 rules -> /api/v2/alerts"| AM
+    Prom -->|"24 rules + runbook URL"| AM
+    Loki -->|"7 rules + runbook URL"| AM
     Secrets -.-> AM
 
     AM -->|"Watchdog"| HC
-    AM -->|"severity=page (continue)"| PD
-    AM -->|"severity=page & warning"| SlackOps
-    AM -->|"severity=security"| SlackSec
+    AM -->|"severity=page (continue) + Runbook link"| PD
+    AM -->|"severity=page & warning + Runbook URL"| SlackOps
+    AM -->|"severity=security + Runbook URL"| SlackSec
+
+    PD -.->|"Responder opens Runbook"| Runbooks
+    SlackOps -.->|"Responder opens Runbook"| Runbooks
+    SlackSec -.->|"Responder opens Runbook"| Runbooks
 ```
 
 ### 2.2 Critical Connection Design Details
@@ -106,19 +114,20 @@ flowchart LR
    * `nginx.conf` exposes `/stub_status` strictly on `127.0.0.1:8080` (`allow 127.0.0.1; deny all;`) and blocks public `/metrics` (`403`).
    * Running all 8 containers in `Observability/docker-compose.yml` with `network_mode: host` bound to `127.0.0.1` allows `nginx-exporter` to scrape `127.0.0.1:8080`, `prometheus` to scrape `127.0.0.1:3001`, `config.alloy` to push to `http://127.0.0.1:3100/loki/api/v1/push`, and `loki` / `prometheus` to fire alerts to `127.0.0.1:9093` — while keeping every monitoring port unreachable from the internet (UFW only opens `22`, `80`, `443`).
 2. **Cross-Exporter `instance` Alignment (`relabel_configs`):**
-   * [`OS_Layer_Dashboard.json`](../Dashboards/OS_Layer_Dashboard.json) selects `$instance` from `node_uname_info` and uses it to filter `namedprocess_namegroup_*`.
-   * [`nginx_layer_Dashboard.json`](../Dashboards/nginx_layer_Dashboard.json) selects `$instance` from `nginx_up` and queries `namedprocess_namegroup_open_filedesc{groupname=~".*nginx.*", instance=~"$instance"}`.
-   * `Observability/prometheus.yml` uses `relabel_configs` to set `instance: "blokus-vm"` on `node-exporter`, `process-exporter`, and `nginx-exporter` so cross-exporter queries match, while `blokus-app` keeps `127.0.0.1:3001` (and optional `:3002`) so [`App_Layer_Dashboard.json`](../Dashboards/App_Layer_Dashboard.json) distinguishes Node.js workers.
+   * [`OS_Layer_Dashboard.json`](../../Dashboards/OS_Layer_Dashboard.json) selects `$instance` from `node_uname_info` and uses it to filter `namedprocess_namegroup_*`.
+   * [`nginx_layer_Dashboard.json`](../../Dashboards/nginx_layer_Dashboard.json) selects `$instance` from `nginx_up` and queries `namedprocess_namegroup_open_filedesc{groupname=~".*nginx.*", instance=~"$instance"}`.
+   * `Observability/prometheus.yml` uses `relabel_configs` to set `instance: "blokus-vm"` on `node-exporter`, `process-exporter`, and `nginx-exporter` so cross-exporter queries match, while `blokus-app` keeps `127.0.0.1:3001` (and optional `:3002`) so [`App_Layer_Dashboard.json`](../../Dashboards/App_Layer_Dashboard.json) distinguishes Node.js workers.
    * `RSSGrowing` in `app.yml` bridges `blokus-app` and `node-exporter` cleanly using `scalar(node_memory_MemTotal_bytes{instance="blokus-vm"})`.
 3. **Loki Single-Tenant Ruler Path (`fake`):**
    * `Observability/loki/loki-config.yml` sets `auth_enabled: false` and `ruler.storage.local.directory: /loki/rules`. In unauthenticated mode, Loki uses tenant ID `fake`, so `docker-compose.yml` mounts `./loki/rules:/loki/rules/fake:ro`.
-4. **Alertmanager Routing Tree (`Observability/alertmanager/alertmanager.yml`):**
-   * Grouping: `group_by: [alertname, instance]`, `group_wait: 30s`, `group_interval: 5m`, default `repeat_interval: 4h`.
-   * `alertname="Watchdog"` → `heartbeat` (`group_wait: 0s`, `group_interval: 1m`, `repeat_interval: 1m`, `send_resolved: false`).
-   * `severity="page"` → `pagerduty` (`group_wait: 10s`, `repeat_interval: 1h`, `continue: true`, `send_resolved: true`) **and** falls through to `slack-ops` (`#blokus-alerts`).
-   * `severity="security"` → `slack-security` (`#blokus-security`, `repeat_interval: 12h`, `send_resolved: false`).
-   * `severity="warning", cadence="daily"` → `slack-ops` (`repeat_interval: 24h`, `send_resolved: true`).
-   * `severity="warning"` → `slack-ops` (`repeat_interval: 4h`, `send_resolved: true`).
+4. **Alertmanager & Runbook Routing Flow (`Observability/alertmanager/alertmanager.yml`):**
+   * **Alert routing:** Grouping uses `group_by: [alertname, instance]`, `group_wait: 30s`, `group_interval: 5m`, default `repeat_interval: 4h`:
+     * `alertname="Watchdog"` → `heartbeat` (`group_wait: 0s`, `group_interval: 1m`, `repeat_interval: 1m`, `send_resolved: false`).
+     * `severity="page"` → `pagerduty` (`group_wait: 10s`, `repeat_interval: 1h`, `continue: true`, `send_resolved: true`) **and** falls through to `slack-ops` (`#blokus-alerts`).
+     * `severity="security"` → `slack-security` (`#blokus-security`, `repeat_interval: 12h`, `send_resolved: false`).
+     * `severity="warning", cadence="daily"` → `slack-ops` (`repeat_interval: 24h`, `send_resolved: true`).
+     * `severity="warning"` → `slack-ops` (`repeat_interval: 4h`, `send_resolved: true`).
+   * **Runbook injection & resolution:** Every rule in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` attaches `annotations.runbook` (`https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#<alertname-in-lowercase>`) to the alert payload sent to Alertmanager. Alertmanager then injects that link into outgoing notifications — as a `Runbook` action link (`{{ .CommonAnnotations.runbook }}`) in PagerDuty and as `Runbook: {{ .Annotations.runbook }}` in `slack-ops` / `slack-security` messages — taking the responder directly to the matching `## <AlertName>` section in [`Observability/docs/runbooks.md`](runbooks.md).
 
 ---
 
@@ -135,7 +144,7 @@ The 31 rules are categorized along two axes: **Severity / Notification Tier** (w
 | **`warning` (Standard)** | **11** | Slack `#blokus-alerts` (`4h` repeat) | Service degradation, saturation trends, leaks, or monitoring blind spots; investigate proactively. |
 | **`warning` (`cadence="daily"`)** | **4** | Slack `#blokus-alerts` (`24h` repeat) | 24h daily count summaries for SLO-1, SLO-2, SLO-3, and SLO-6 slow/failed events. |
 | **`security`** | **7** | Slack `#blokus-security` (`12h` repeat) | Distributed abuse, brute-force, scanning, rate-limit bursts, WAF blocks, and WS/move abuse. |
-| **Total** | **31** | **24 Prometheus rules + 7 Loki rules** | Every alert has a matching `## <AlertName>` runbook in `docs/runbooks.md`. |
+| **Total** | **31** | **24 Prometheus rules + 7 Loki rules** | Every alert has a matching `## <AlertName>` runbook in `Observability/docs/runbooks.md`. |
 
 ---
 
@@ -195,7 +204,7 @@ The 31 rules are categorized along two axes: **Severity / Notification Tier** (w
 
 ### 3.9 SLO Traffic Baseline & Rules 3–5 Math Fact-Check
 
-Below is a factual verification of your 100 DAU / 15k monthly traffic model and Rules 3, 4, and 5 against [`SLOs.md`](../SLOs.md), [`server/src/sliMetrics.ts`](../server/src/sliMetrics.ts), [`server/src/gameRoom.ts`](../server/src/gameRoom.ts), and [`Observability/prometheus/rules/slo.yml`](../Observability/prometheus/rules/slo.yml):
+Below is a factual verification of your 100 DAU / 15k monthly traffic model and Rules 3, 4, and 5 against [`SLOs.md`](../../SLOs.md), [`server/src/sliMetrics.ts`](../../server/src/sliMetrics.ts), [`server/src/gameRoom.ts`](../../server/src/gameRoom.ts), and [`Observability/prometheus/rules/slo.yml`](../prometheus/rules/slo.yml):
 
 1. **100 DAU Traffic & Overall Budget Math — True:**
    * `100` daily active players × `5` key requests/day = **`500` requests/day**.
@@ -208,9 +217,9 @@ Below is a factual verification of your 100 DAU / 15k monthly traffic model and 
    * Setting the threshold at **`>= 20`** equals **`4×` the daily budget** (`13.3%` of the monthly `150`-failure budget burned in one day), which catches real degradation without constant noise.
 
 3. **Rule 4 (`SLO4MoveRejected`) — Verified Against Server Code:**
-   * Your reasoning matches [`SLOs.md`](../SLOs.md) and [`shared/validator.ts`](../shared/validator.ts): because client and server use identical validation rules, legitimate human moves should never be rejected (`99.9%` target).
+   * Your reasoning matches [`SLOs.md`](../../SLOs.md) and [`shared/validator.ts`](../../shared/validator.ts): because client and server use identical validation rules, legitimate human moves should never be rejected (`99.9%` target).
    * Two codebase details matter here:
-     * `blokus_moves_rejected_total` itself has no `reason` label, so the rule queries `blokus_moves_rejected_by_reason_total{reason}` (which already excludes bot moves in [`gameRoom.ts`](../server/src/gameRoom.ts)).
+     * `blokus_moves_rejected_total` itself has no `reason` label, so the rule queries `blokus_moves_rejected_by_reason_total{reason}` (which already excludes bot moves in [`gameRoom.ts`](../../server/src/gameRoom.ts)).
      * When the 90-second turn timer expires and advances the turn, a player submitting right on that boundary receives `reason="not_your_turn"`, so excluding `not_your_turn` ignores that rare timer race while still alerting on the first occurrence of any other rejection reason.
    * *Behavior on "every time":* Prometheus alerts are stateful (`firing` vs `resolved`). You get one notification when a rejection starts; if the 5-minute window clears back to `0` (`resolved`) and another rejection occurs later, a new notification fires, whereas continuous rejections inside one active firing window follow Alertmanager's `4h` `repeat_interval`.
 
@@ -219,5 +228,5 @@ Below is a factual verification of your 100 DAU / 15k monthly traffic model and 
      * **SLO-3 Moves (`> 200 ms`):** `5%` of `200` moves/day = `10` allowed → `2×` alert threshold = **`20`**. *(True)*
      * **SLO-2 Join (`> 1000 ms`):** `5%` of `50` joins/day = `2.5` allowed (`2` or `3`) → `2×` alert threshold = **`5`**. *(True)*
      * **SLO-6 Pages (`> 1000 ms`):** `5%` of `100` page requests/day = `5` allowed → `2×` alert threshold = **`10`**. *(True)*
-   * **Important correction applied:** Your Rule 5 table checked SLO-6 at `over 500 ms`, whereas [`SLOs.md`](../SLOs.md) defines SLO-6 as `< 1 s (1000 ms)`. Per your decision, `SLO6SlowPages` in [`slo.yml`](../Observability/prometheus/rules/slo.yml) and [`docs/runbooks.md`](runbooks.md) is now aligned to **`1000 ms`** (`le="1000"`).
+   * **Important correction applied:** Your Rule 5 table checked SLO-6 at `over 500 ms`, whereas [`SLOs.md`](../../SLOs.md) defines SLO-6 as `< 1 s (1000 ms)`. Per your decision, `SLO6SlowPages` in [`slo.yml`](../prometheus/rules/slo.yml) and [`Observability/docs/runbooks.md`](runbooks.md) is now aligned to **`1000 ms`** (`le="1000"`).
    * **Traffic-volume caveat to keep in mind:** Notice `200 + 50 + 100 = 350` requests/day (an illustrative low-traffic launch split rather than literally 100 players completing full ~20-piece matches, which would generate ~1,500–2,000 moves/day). As traffic grows well past these numbers, switch fixed daily counts (`20`, `5`, `10`) to percentage/burn-rate thresholds so normal growth does not trigger false alerts.

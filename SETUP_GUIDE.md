@@ -246,7 +246,7 @@ In Grafana, navigate to **Dashboards → New → Import** and import each JSON f
 
 ### 2.6 Alerting
 
-Prometheus evaluates OS, application, availability, SLO, and WS security rules ([`Observability/prometheus/rules/`](Observability/prometheus/rules/)), Loki evaluates Nginx and WAF log rules ([`Observability/loki/rules/`](Observability/loki/rules/)), and **Alertmanager** (`127.0.0.1:9093`) routes firing alerts to PagerDuty (`severity="page"`), Slack (`slack-ops` / `slack-security`), and a Healthchecks dead-man's-switch heartbeat (`Watchdog`). Incident response steps for all 31 alerts live in [`docs/runbooks.md`](docs/runbooks.md).
+Prometheus evaluates OS, application, availability, SLO, and WS security rules ([`Observability/prometheus/rules/`](Observability/prometheus/rules/)), Loki evaluates Nginx and WAF log rules ([`Observability/loki/rules/`](Observability/loki/rules/)), and **Alertmanager** (`127.0.0.1:9093`) routes firing alerts to PagerDuty (`severity="page"`), Slack (`slack-ops` / `slack-security`), and a Healthchecks dead-man's-switch heartbeat (`Watchdog`). Incident response steps for all 31 alerts live in [`Observability/docs/runbooks.md`](Observability/docs/runbooks.md).
 
 #### B1. Create the secret files (not in Git)
 
@@ -269,7 +269,7 @@ sudo chmod 600 *
 
 #### B2. Start Alertmanager and reload the others
 
-*(Rule `runbook` annotations in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` already point to `https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#<alertname>`; update them if deploying from a fork or different branch.)*
+*(Rule `runbook` annotations in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` already point to `https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#<alertname>`; update them if deploying from a fork or different branch.)*
 
 1. Start Alertmanager and restart Prometheus and Loki so both pick up the mounted rule files and Alertmanager endpoint:
    ```bash

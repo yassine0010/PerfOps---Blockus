@@ -15,7 +15,7 @@ groups:
             pings, verify Prometheus rule evaluation, Alertmanager health, and
             outbound network connectivity to Healthchecks. Check: Grafana -> Explore
             (or Alertmanager UI / external Healthchecks monitor).
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#watchdog"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#watchdog"
 
       - alert: AppDown
         expr: up{job="blokus-app"} == 0
@@ -31,7 +31,7 @@ groups:
             and restarting the Blokus backend process (then verify GET /health and active
             rooms recovery). Check: App_Layer_Dashboard ("Active WebSocket connections")
             and PerfOps_SLI_SLO_Dashboard ("SLI-1 App Availability").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#appdown"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#appdown"
 
       - alert: NginxDown
         expr: nginx_up == 0
@@ -46,7 +46,7 @@ groups:
             traffic cannot reach the application. First action: restore service immediately
             by running `nginx -t` and restarting Nginx (`systemctl restart nginx`), then
             diagnose the failure cause. Check: nginx_layer_Dashboard ("Active connections vs limit").
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#nginxdown"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#nginxdown"
 
       - alert: MonitoringTargetDown
         expr: up{job!="blokus-app"} == 0
@@ -60,4 +60,4 @@ groups:
             5 minutes, leaving a blind spot in infrastructure, proxy, or alerting telemetry.
             First action: check the container or host service status for {{ $labels.job }}
             and inspect its logs. Check: Prometheus -> Status -> Targets.
-          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#monitoringtargetdown"
+          runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#monitoringtargetdown"
