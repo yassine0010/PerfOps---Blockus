@@ -3,7 +3,7 @@
 Step-by-step production setup on an **Ubuntu / Debian Linux VM**, organized into three chapters:
 
 1. **[Chapter 1 — Production App & Nginx Setup](#chapter-1--production-app--nginx-setup):** Build the frontend/backend, run the Blokus Node.js server via `systemd`, and configure Nginx + TLS.
-2. **[Chapter 2 — Observability Stack & Dashboards Configuration](#chapter-2--observability-stack--dashboards-configuration):** Configure GeoLite2 enrichment, deploy Prometheus, Exporters, Loki, Alloy, and Grafana (`Observability/`), and import & tune all 5 dashboards in `Dashboards/`.
+2. **[Chapter 2 — Observability Stack & Dashboards Configuration](#chapter-2--observability-stack--dashboards-configuration):** Configure GeoLite2 enrichment, deploy Prometheus, Alertmanager, Exporters, Loki, Alloy, and Grafana (`Observability/`), import & tune all 5 dashboards in `Dashboards/`, and configure alerting secrets.
 3. **[Chapter 3 — Security Setup](#chapter-3--security-setup):** Enable ModSecurity v3 + OWASP CRS WAF, configure `Fail2Ban` jails for SSH and JSON Nginx logs, enable Linux kernel auditing (`auditd`), and verify firewall rules.
 
 ---
@@ -111,7 +111,8 @@ All observability components live in [`Observability/`](Observability/) and run 
 
 | Service | Loopback Address | Config / Purpose |
 | :--- | :--- | :--- |
-| **Prometheus** | `127.0.0.1:9090` | [`Observability/prometheus.yml`](Observability/prometheus.yml) — 10s scrape interval, 35-day TSDB retention |
+| **Prometheus** | `127.0.0.1:9090` | [`Observability/prometheus.yml`](Observability/prometheus.yml) — 10s scrape interval, 35-day TSDB retention, alert rules |
+| **Alertmanager** | `127.0.0.1:9093` | [`Observability/alertmanager/alertmanager.yml`](Observability/alertmanager/alertmanager.yml) — routes alerts to PagerDuty and Slack |
 | **Node Exporter** | `127.0.0.1:9100` | Host CPU, PSI, memory, disk, filesystem, and network metrics |
 | **Process Exporter** | `127.0.0.1:9256` | [`Observability/process-exporter.yml`](Observability/process-exporter.yml) — groups `nginx`, `blokus-node`, etc. |
 | **Nginx Exporter** | `127.0.0.1:9113` | Scrapes `http://127.0.0.1:8080/stub_status` |
@@ -180,7 +181,7 @@ docker compose logs -f alloy
 Run these checks directly on the VM:
 
 ```bash
-# 1. Confirm all 4 Prometheus scrape jobs (blokus-app, node-exporter, process-exporter, nginx-exporter) are UP
+# 1. Confirm all 6 Prometheus scrape jobs (blokus-app, node-exporter, process-exporter, nginx-exporter, alertmanager, loki) are UP
 curl -s http://127.0.0.1:9090/api/v1/targets | grep -o '"health":"[^"]*"'
 
 # 2. Verify Nginx & Process Exporter metrics used by Nginx/OS dashboards
@@ -240,6 +241,55 @@ In Grafana, navigate to **Dashboards → New → Import** and import each JSON f
    * **Datasource:** Select **Loki** (`${loki}`).
    * **Variables:** `$status_filter` lets you switch between `All 4xx/5xx`, `401/403 (Auth & WAF)`, `404 (Scanning)`, `429 (Rate Limit)`, and `5xx (Server Errors)`.
    * **Notes:** Private/LAN/k6 IPs (`127.0.0.1`, `192.168.x.x`, `10.x.x.x`) have no public country or ASN and appear as `private / unknown` in **Top 10 ASNs** and **Top 10 Countries**.
+
+---
+
+### 2.6 Alerting
+
+Prometheus evaluates OS, application, availability, SLO, and WS security rules ([`Observability/prometheus/rules/`](Observability/prometheus/rules/)), Loki evaluates Nginx and WAF log rules ([`Observability/loki/rules/`](Observability/loki/rules/)), and **Alertmanager** (`127.0.0.1:9093`) routes firing alerts to PagerDuty (`severity="page"`), Slack (`slack-ops` / `slack-security`), and a Healthchecks dead-man's-switch heartbeat (`Watchdog`). Incident response steps for all 31 alerts live in [`docs/runbooks.md`](docs/runbooks.md).
+
+#### B1. Create the secret files (not in Git)
+
+`Observability/secrets/` is ignored by `.gitignore` and mounted read-only into Alertmanager at `/etc/alertmanager/secrets`. Because `prom/alertmanager` runs as UID/GID `65534:65534` (`nobody`), ensure `Observability/secrets/` has traversable ownership/permissions for UID `65534` and no trailing newlines (`echo -n`) in the four secret files:
+
+```bash
+cd /var/www/blokus/Observability
+mkdir -p secrets && chmod 755 secrets
+cd secrets
+
+echo -n '<PAGERDUTY_INTEGRATION_KEY>' > pagerduty_key
+echo -n '<SLACK_OPS_WEBHOOK_URL>'     > slack_ops_webhook
+echo -n '<SLACK_SECURITY_WEBHOOK_URL>' > slack_security_webhook
+echo -n '<HEALTHCHECKS_PING_URL>'      > healthchecks_url
+
+sudo chown 65534:65534 . *
+sudo chmod 750 .
+sudo chmod 600 *
+```
+
+#### B2. Start Alertmanager and reload the others
+
+1. Set `<RUNBOOK_BASE_URL>` in `Observability/prometheus/rules/*.yml` and `Observability/loki/rules/*.yml` to your repository or documentation base URL (for example, `https://github.com/<ORG>/<REPO>/blob/main`) so alert notifications link directly to [`docs/runbooks.md`](docs/runbooks.md):
+   ```bash
+   cd /var/www/blokus
+   sed -i 's|<RUNBOOK_BASE_URL>|https://github.com/<ORG>/<REPO>/blob/main|g' \
+     Observability/prometheus/rules/*.yml Observability/loki/rules/*.yml
+   ```
+2. Start Alertmanager and restart Prometheus and Loki so both pick up the mounted rule files and Alertmanager endpoint:
+   ```bash
+   cd /var/www/blokus/Observability
+   docker compose up -d alertmanager
+   docker compose restart prometheus loki
+   ```
+   > **Note:** If `prometheus` or `loki` were started before these `docker-compose.yml` mount and command updates, run `docker compose up -d alertmanager prometheus loki` instead so Compose recreates those containers with the new rule mounts and `-config.file=/etc/loki/loki-config.yml`.
+3. Verify Alertmanager health, loaded rule groups, and active `Watchdog` heartbeat:
+   ```bash
+   curl -s http://127.0.0.1:9093/-/healthy
+   curl -s http://127.0.0.1:9090/api/v1/rules | head -c 400
+   curl -s http://127.0.0.1:3100/loki/api/v1/rules | head -c 400
+   curl -s http://127.0.0.1:9090/api/v1/alerts
+   ```
+   Confirm `Watchdog` appears as `firing` in Prometheus and Alertmanager (`/api/v2/alerts`), and that your Healthchecks ping URL receives its first heartbeat within 1 minute.
 
 ---
 
@@ -607,7 +657,7 @@ sudo ausearch -k audit_tamper -i
 
 ### 3.4 Host Firewall (`UFW`) Verification
 
-Because Node.js (`:3001`), Nginx `stub_status` (`:8080`), Prometheus (`:9090`), Exporters (`:9100`, `:9256`, `:9113`), Loki (`:3100`), Alloy (`:12345`), and Grafana (`:3000`) bind to loopback (`127.0.0.1`) or sit behind Nginx, only SSH (`22`), HTTP (`80`), and HTTPS (`443`) need public ingress:
+Because Node.js (`:3001`), Nginx `stub_status` (`:8080`), Prometheus (`:9090`), Alertmanager (`:9093`), Exporters (`:9100`, `:9256`, `:9113`), Loki (`:3100`), Alloy (`:12345`), and Grafana (`:3000`) bind to loopback (`127.0.0.1`) or sit behind Nginx, only SSH (`22`), HTTP (`80`), and HTTPS (`443`) need public ingress:
 
 ```bash
 sudo ufw allow OpenSSH

@@ -1,0 +1,63 @@
+groups:
+  - name: blokus.availability
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        for: 0m
+        labels:
+          severity: none
+        annotations:
+          summary: "Alerting pipeline heartbeat is active"
+          description: >-
+            Dead-man's switch alert that fires continuously to verify Prometheus,
+            Alertmanager, and the external Healthchecks heartbeat receiver are working
+            end-to-end. First action: if the external heartbeat monitor stops receiving
+            pings, verify Prometheus rule evaluation, Alertmanager health, and
+            outbound network connectivity to Healthchecks. Check: Grafana -> Explore
+            (or Alertmanager UI / external Healthchecks monitor).
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#watchdog"
+
+      - alert: AppDown
+        expr: up{job="blokus-app"} == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Blokus Node.js backend target is down ({{ $labels.instance }})"
+          description: >-
+            Prometheus failed to scrape /metrics on blokus-app instance {{ $labels.instance }}
+            for 2 minutes, indicating the Node.js process is down, hung, or unreachable.
+            First action: restore service immediately by checking systemd/process status
+            and restarting the Blokus backend process (then verify GET /health and active
+            rooms recovery). Check: App_Layer_Dashboard ("Active WebSocket connections")
+            and PerfOps_SLI_SLO_Dashboard ("SLI-1 App Availability").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#appdown"
+
+      - alert: NginxDown
+        expr: nginx_up == 0
+        for: 2m
+        labels:
+          severity: page
+        annotations:
+          summary: "Nginx reverse proxy is down on {{ $labels.instance }}"
+          description: >-
+            nginx-prometheus-exporter reports nginx_up == 0 for 2 minutes, meaning Nginx
+            is stopped or 127.0.0.1:8080/stub_status is unreachable and public HTTP/WS
+            traffic cannot reach the application. First action: restore service immediately
+            by running `nginx -t` and restarting Nginx (`systemctl restart nginx`), then
+            diagnose the failure cause. Check: nginx_layer_Dashboard ("Active connections vs limit").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#nginxdown"
+
+      - alert: MonitoringTargetDown
+        expr: up{job!="blokus-app"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Monitoring scrape target {{ $labels.job }} ({{ $labels.instance }}) is down"
+          description: >-
+            Prometheus cannot scrape {{ $labels.job }} at {{ $labels.instance }} for
+            5 minutes, leaving a blind spot in infrastructure, proxy, or alerting telemetry.
+            First action: check the container or host service status for {{ $labels.job }}
+            and inspect its logs. Check: Prometheus -> Status -> Targets.
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#monitoringtargetdown"

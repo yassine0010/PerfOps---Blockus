@@ -11,7 +11,7 @@
 - **Frontend (`client/`):** React 19, TypeScript 5.7, Vite 6.1, Vanilla CSS (warm light mobile-first layout, `max-width: 480px`), `lucide-react`, `canvas-confetti`, and procedural Web Audio API sound effects.
 - **Backend (`server/`):** Node.js, Express 4.21, `ws` 8.18 (WebSockets), `better-sqlite3` 13.0, `prom-client` 15.1, and `tsx` 4.19.
 - **Shared Engine (`shared/`):** Isomorphic TypeScript rules engine imported by the React client, Node.js server, and k6 load tests.
-- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Prometheus/Exporters + Loki + Grafana Alloy GeoIP/ASN + Grafana (`Observability/`), 5 Grafana dashboards (`Dashboards/`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
+- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Prometheus/Alertmanager/Exporters + Loki + Grafana Alloy GeoIP/ASN + Grafana (`Observability/`), 5 Grafana dashboards (`Dashboards/`), 31 alert runbooks (`docs/runbooks.md`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
 
 ### Core Architectural Decisions:
 1. **Decoupled Client-Server:** WebSockets (`/ws` on port `3001`, proxied by Vite in dev on `:3000` and Nginx in production) drive real-time game state; Express HTTP REST handles authentication, profiles, leaderboards, client telemetry beacons (`/api/metrics/*`), Prometheus `/metrics`, and guarded V8 profiling (`/api/debug/profile/*`).
@@ -45,12 +45,29 @@ PerfOps - Blockus/
 │   ├── OS_Layer_Dashboard.json              # Host OS layer (USE Method)
 │   └── Security_WAF_Dashboard.json          # ModSecurity/WAF attack attribution via Loki + GeoIP
 │
-├── Observability/                           # Containerized metrics, logs & visualization stack
+├── docs/
+│   └── runbooks.md                          # Incident response runbooks for all 31 Prometheus & Loki alerts
+│
+├── Observability/                           # Containerized metrics, logs, alerting & visualization stack
+│   ├── alertmanager/
+│   │   └── alertmanager.yml                 # Alert routing (PagerDuty, Slack Ops/Security, Watchdog)
+│   ├── grafana/provisioning/datasources/    # Auto-provisioned Prometheus & Loki Grafana datasources
+│   ├── loki/
+│   │   ├── loki-config.yml                  # Loki 3.4.2 single-tenant config with local Ruler -> :9093
+│   │   └── rules/
+│   │       ├── nginx.yml                    # LogQL proxy & upstream rules (NoLiveUpstreams, 5xx, etc.)
+│   │       └── security.yml                 # LogQL auth, scanner, rate-limit & ModSecurity WAF rules
+│   ├── prometheus/
+│   │   └── rules/
+│   │       ├── availability.yml             # Watchdog, AppDown, NginxDown, MonitoringTargetDown
+│   │       ├── os.yml                       # Host memory, OOM, disk, inode, swap & CPU pressure rules
+│   │       ├── app.yml                      # Event loop, CPU, RSS, heap, WS buffer & room leak rules
+│   │       ├── slo.yml                      # SLO-1..SLO-4 & SLO-6 burn/threshold alert rules
+│   │       └── security.yml                 # WS 1008 kicks & anti_replay/not_your_turn spike rules
 │   ├── config.alloy                         # Grafana Alloy pipeline (Nginx logs + GeoLite2 Country/ASN)
-│   ├── docker-compose.yml                   # Prometheus, Exporters, Loki 3.4.2, Alloy & Grafana
-│   ├── prometheus.yml                       # Scrape targets (Blokus :3001, Node, Process & Nginx exporters)
+│   ├── docker-compose.yml                   # Prometheus, Alertmanager, Exporters, Loki 3.4.2, Alloy & Grafana
 │   ├── process-exporter.yml                 # Process grouping rules (nginx, blokus-node, observability)
-│   └── grafana/provisioning/datasources/    # Auto-provisioned Prometheus & Loki Grafana datasources
+│   └── prometheus.yml                       # Scrape targets (Blokus, Exporters, Alertmanager, Loki) + rules
 │
 ├── profiles/                                # Output directory for captured V8 .cpuprofile files
 │
@@ -192,6 +209,11 @@ The game uses a **20×20 grid** with **4 colors** (`BLUE`, `YELLOW`, `RED`, `GRE
 
 Non-SLI diagnostics (Node.js runtime metrics, `blokus_active_ws_connections`, `blokus_ws_disconnects_total{code}`, `blokus_ws_buffered_amount_bytes`, `blokus_messages_received_total`, `blokus_active_rooms{status}`, `blokus_moves_rejected_by_reason_total{reason}`, and `blokus_client_*` counters) are intentionally separated in [`server/src/customMetrics.ts`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/server/src/customMetrics.ts).
 
+### Alerting & Runbooks:
+- **Alertmanager (`127.0.0.1:9093`):** Configured in [`Observability/alertmanager/alertmanager.yml`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Observability/alertmanager/alertmanager.yml) using file-mounted secrets in `Observability/secrets/` (gitignored; provisioned on the VM per [`SETUP_GUIDE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SETUP_GUIDE.md) Section 2.6). Routes `Watchdog` to Healthchecks, `severity="page"` to PagerDuty + Slack (`#ops`), `severity="security"` to Slack (`#security`), and `severity="warning"` (with `cadence="daily"` at 24h repeat) to Slack (`#ops`).
+- **Rule Suites:** 24 PromQL rules in [`Observability/prometheus/rules/`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Observability/prometheus/rules) and 7 LogQL rules in [`Observability/loki/rules/`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Observability/loki/rules) (evaluated by Loki's local ruler in [`Observability/loki/loki-config.yml`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Observability/loki/loki-config.yml)).
+- **Runbooks:** Every alert links to its dedicated section (`## <AlertName>`) in [`docs/runbooks.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/docs/runbooks.md).
+
 ---
 
 ## 🚀 6. Developer Commands & Workflows
@@ -225,7 +247,7 @@ npm run k6:profile   # builds bundle + runs k6 with PROFILE=true (10 VUs, 30s)
 npm run flamegraph   # opens load-test.cpuprofile in speedscope
 ```
 
-### Observability Stack (Prometheus, Exporters, Loki, Alloy & Grafana):
+### Observability Stack (Prometheus, Alertmanager, Exporters, Loki, Alloy & Grafana):
 ```bash
 cd Observability && docker compose up -d
 ```

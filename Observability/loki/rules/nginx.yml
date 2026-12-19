@@ -1,0 +1,50 @@
+groups:
+  - name: blokus.loki.nginx
+    rules:
+      - alert: NoLiveUpstreams
+        expr: sum(count_over_time({job="nginx", log_type="error"} |= "no live upstreams" [5m])) > 0
+        for: 0m
+        labels:
+          severity: page
+        annotations:
+          summary: "Nginx reports 'no live upstreams' for blokus_backend"
+          description: >-
+            Nginx logged "no live upstreams" in the last 5 minutes, meaning all backend
+            instances in upstream blokus_backend (127.0.0.1:3001 / 3002) are marked down
+            and user requests are failing with 502. First action: restore service
+            immediately by checking and restarting the Blokus Node.js backend processes
+            and verifying /health on 127.0.0.1:3001/3002, then diagnose why the backend
+            stopped responding. Check: nginx_layer_Dashboard ("Error log events by pattern"
+            and "Recent error log lines").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#noliveupstreams"
+
+      - alert: NginxUpstreamErrors
+        expr: sum(count_over_time({job="nginx", log_type="error"} |~ "upstream timed out|Connection refused" [5m])) > 5
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nginx upstream timeouts or connection-refused errors spiking"
+          description: >-
+            More than 5 Nginx error log entries matched "upstream timed out" or
+            "Connection refused" in the last 5 minutes, indicating backend overload,
+            slow responses exceeding proxy timeouts, or a restarted/down upstream port.
+            First action: inspect the recent Nginx error log lines to see whether 3001
+            or 3002 is refusing connections or timing out. Check: nginx_layer_Dashboard
+            ("Error log events by pattern" and "$upstream_response_time p50 / p95 / p99").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#nginxupstreamerrors"
+
+      - alert: Nginx5xx
+        expr: sum(rate({job="nginx", log_type="access"} | json | status =~ "5.." [5m])) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sustained Nginx 5xx response rate (>0.05 req/s)"
+          description: >-
+            Nginx is returning 5xx server errors at >0.05 req/s over 5 minutes (sustained
+            for 2 minutes), meaning users are hitting proxy or backend failures (500/502/503/504).
+            First action: check which 5xx status codes are occurring and correlate with
+            Nginx error logs and Node.js backend health. Check: nginx_layer_Dashboard
+            ("5xx per second by status code" and "Requests per second by status class").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#nginx5xx"

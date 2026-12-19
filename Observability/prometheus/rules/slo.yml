@@ -1,0 +1,84 @@
+groups:
+  - name: blokus.slo
+    rules:
+      - alert: SLO1FailuresDaily
+        expr: sum(increase(blokus_app_actions_total[24h])) - sum(increase(blokus_app_actions_success_total[24h])) >= 20
+        for: 0m
+        labels:
+          severity: warning
+          cadence: daily
+        annotations:
+          summary: "SLI-1 daily failed app actions reached >= 20 in 24h"
+          description: >-
+            At least 20 failed client/watchdog application actions occurred over the
+            last 24 hours, eroding the 99.0% SLI-1 availability error budget. First action:
+            correlate failure spikes with recent deploys, Nginx 5xx logs, or backend
+            downtime. Check: PerfOps_SLI_SLO_Dashboard ("SLI-1 App Availability" and
+            "Bad events per minute").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#slo1failuresdaily"
+
+      - alert: SLO4MoveRejected
+        expr: sum by (reason) (increase(blokus_moves_rejected_by_reason_total{reason!~"not_your_turn"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Human move rejected for reason={{ $labels.reason }} (SLI-4)"
+          description: >-
+            One or more human moves were rejected in the last 5 minutes for reason
+            "{{ $labels.reason }}" (excluding benign turn-timer race "not_your_turn"),
+            which risks breaching the strict 99.9% SLI-4 Move Accepted SLO. First action:
+            determine whether "{{ $labels.reason }}" indicates client/server shared
+            validator desync, malformed input, or anti-replay throttling. Check:
+            PerfOps_SLI_SLO_Dashboard ("SLI-4 Move Accepted") and App_Layer_Dashboard
+            ("Rejected moves per second by reason").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#slo4moverejected"
+
+      - alert: SLO3SlowMoves
+        expr: sum(increase(blokus_move_duration_ms_count[24h])) - sum(increase(blokus_move_duration_ms_bucket{le="200"}[24h])) >= 20
+        for: 0m
+        labels:
+          severity: warning
+          cadence: daily
+        annotations:
+          summary: "SLI-3 daily slow moves (>200ms) reached >= 20 in 24h"
+          description: >-
+            At least 20 move confirmations took longer than 200ms over the last 24 hours,
+            threatening the 95.0% SLI-3 Move Speed SLO. First action: inspect client
+            round-trip latency quantiles alongside Node.js event loop lag and Nginx
+            upstream latency. Check: PerfOps_SLI_SLO_Dashboard ("SLI-3 Move Speed" and
+            "Move confirmation latency (client round-trip)").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#slo3slowmoves"
+
+      - alert: SLO2SlowJoins
+        expr: sum(increase(blokus_join_duration_ms_count[24h])) - sum(increase(blokus_join_duration_ms_bucket{le="1000"}[24h])) >= 5
+        for: 0m
+        labels:
+          severity: warning
+          cadence: daily
+        annotations:
+          summary: "SLI-2 daily slow room joins (>1000ms) reached >= 5 in 24h"
+          description: >-
+            At least 5 Host/Join actions took longer than 1000ms (1s) over the last
+            24 hours, eroding the 95.0% SLI-2 Join Speed error budget. First action:
+            inspect join latency p95/p99 and verify WebSocket handshake latency through
+            Nginx and Node.js. Check: PerfOps_SLI_SLO_Dashboard ("SLI-2 Join Speed" and
+            "Join latency (click → room visible)").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#slo2slowjoins"
+
+      - alert: SLO6SlowPages
+        expr: sum(increase(blokus_page_response_ms_count[24h])) - sum(increase(blokus_page_response_ms_bucket{le="500"}[24h])) >= 10
+        for: 0m
+        labels:
+          severity: warning
+          cadence: daily
+        annotations:
+          summary: "SLI-6 daily slow page actions (>500ms) reached >= 10 in 24h"
+          description: >-
+            At least 10 client-observed page/API actions (login, register, profile,
+            leaderboard) exceeded 500ms in the last 24 hours, indicating degrading API or
+            SQLite/scrypt performance ahead of the 1000ms SLO threshold. First action:
+            check page latency quantiles and correlate with CPU pressure or scrypt/SQLite
+            contention. Check: PerfOps_SLI_SLO_Dashboard ("SLI-6 Pages Speed" and
+            "Page latency (login, register, profile, leaderboard — client-observed)").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#slo6slowpages"

@@ -16,7 +16,22 @@ services:
       - "--web.listen-address=127.0.0.1:9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+      - "--web.listen-address=127.0.0.1:9093"
+      - "--cluster.listen-address="
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets:/etc/alertmanager/secrets:ro
+      - alertmanager-data:/alertmanager
 
   node-exporter:
     image: prom/node-exporter:latest
@@ -63,10 +78,12 @@ services:
     network_mode: host
     restart: unless-stopped
     command:
-      - "-config.file=/etc/loki/local-config.yaml"
+      - "-config.file=/etc/loki/loki-config.yml"
       - "-server.http-listen-address=127.0.0.1"
       - "-server.grpc-listen-address=127.0.0.1"
     volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - ./loki/rules:/loki/rules/fake:ro
       - loki-data:/loki
 
   alloy:
@@ -102,6 +119,7 @@ services:
 
 volumes:
   prometheus-data:
+  alertmanager-data:
   loki-data:
   alloy-data:
   grafana-data:

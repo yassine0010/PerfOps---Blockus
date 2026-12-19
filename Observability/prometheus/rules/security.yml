@@ -1,0 +1,33 @@
+groups:
+  - name: blokus.security
+    rules:
+      - alert: WSKicksSpike
+        expr: sum(increase(blokus_ws_disconnects_total{code="1008"}[10m])) > 20
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "Spike in WebSocket policy-violation kicks (code 1008)"
+          description: >-
+            More than 20 WebSocket connections were terminated with close code 1008
+            (policy/rate-limit violation: >20 msg/s for 3 consecutive windows or invalid
+            payload) in 10 minutes, indicating automated flooding or protocol abuse.
+            First action: correlate the kick spike with Nginx access logs to identify
+            offending source IPs and confirm rate limiting is containing them. Check:
+            App_Layer_Dashboard ("Disconnects per second by close code").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#wskicksspike"
+
+      - alert: RejectedMovesSpike
+        expr: sum(increase(blokus_moves_rejected_by_reason_total{reason=~"anti_replay|not_your_turn"}[10m])) > 20
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "Spike in anti_replay / not_your_turn move rejections"
+          description: >-
+            More than 20 move rejections with reason anti_replay or not_your_turn occurred
+            within 10 minutes, suggesting scripted move flooding, replay attempts, or a
+            buggy client retrying out-of-turn moves. First action: verify whether legitimate
+            players are hitting turn-race bugs or a client is spamming PLACE_PIECE frames.
+            Check: App_Layer_Dashboard ("Rejected moves per second by reason").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#rejectedmovesspike"

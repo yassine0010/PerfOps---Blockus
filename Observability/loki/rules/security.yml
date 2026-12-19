@@ -1,0 +1,70 @@
+groups:
+  - name: blokus.loki.security
+    rules:
+      - alert: LoginFailuresSpike
+        expr: 'sum(count_over_time({job="nginx", log_type="access"} | json | request_uri =~ `^/api/login(\?.*)?$` | status =~ "401|403" [10m])) > 50'
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "Spike in failed login attempts (>50 in 10m)"
+          description: >-
+            More than 50 HTTP 401/403 responses to /api/login occurred across all IPs in
+            the last 10 minutes, indicating credential stuffing, brute-force password
+            guessing, or WAF blocks against login. First action: inspect top offending
+            IPs, ASNs, and user agents to assess distributed vs single-source abuse and
+            verify login_limit rate limiting is enforcing 429s. Check:
+            Security_WAF_Dashboard ("Top 10 IPs (failed requests)" and
+            "Top 10 Paths (failed requests)").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#loginfailuresspike"
+
+      - alert: ScannerSpike
+        expr: sum(count_over_time({job="nginx", log_type="access"} | json | status="404" [5m])) > 100
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "High volume of HTTP 404 responses (>100 in 5m) indicating scanning"
+          description: >-
+            Nginx logged more than 100 HTTP 404 responses across all IPs within 5 minutes,
+            typically caused by automated vulnerability/directory scanners probing paths
+            like /.env or /wp-login.php. First action: review top 404 paths and source
+            IPs/ASNs to confirm no sensitive routes exist and check if scanner traffic
+            is impacting Nginx worker capacity. Check: Security_WAF_Dashboard
+            ("Top 10 Paths (failed requests)" and "Top 10 IPs (failed requests)") and
+            nginx_layer_Dashboard ("4xx per second by status code").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#scannerspike"
+
+      - alert: RateLimitSpike
+        expr: sum(count_over_time({job="nginx", log_type="access"} | json | status="429" [5m])) > 50 or sum(count_over_time({job="nginx", log_type="error"} |= "limiting requests" [5m])) > 50
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "Nginx rate limiting triggered heavily (>50 events in 5m)"
+          description: >-
+            More than 50 HTTP 429 responses or "limiting requests" error-log events were
+            recorded in 5 minutes, meaning clients are hitting Nginx rate-limit zones
+            (register_limit, login_limit, read_api_limit, general_limit). First action:
+            check top rate-limited IPs and paths to distinguish an abusive flood from
+            overly tight thresholds affecting legitimate users. Check:
+            Security_WAF_Dashboard ("Top 10 IPs (failed requests)") and
+            nginx_layer_Dashboard ("4xx per second by status code").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#ratelimitspike"
+
+      - alert: ModSecBlocksSpike
+        expr: 'sum(count_over_time({job="nginx", log_type="error"} |= "ModSecurity: Access denied" [10m])) > 20'
+        for: 0m
+        labels:
+          severity: security
+        annotations:
+          summary: "ModSecurity WAF blocked >20 requests in 10m"
+          description: >-
+            More than 20 requests were denied by ModSecurity + OWASP CRS in the last
+            10 minutes, indicating active exploit probing (SQLi, XSS, path traversal)
+            or a WAF false positive on a legitimate app payload. First action: inspect
+            Nginx error logs for the triggered ModSecurity rule IDs and correlate with
+            401/403 paths and source IPs. Check: Security_WAF_Dashboard
+            ("Top 10 IPs (failed requests)" filtered to "401/403 (Auth & WAF)") and
+            nginx_layer_Dashboard ("Recent error log lines").
+          runbook: "<RUNBOOK_BASE_URL>/docs/runbooks.md#modsecblocksspike"
