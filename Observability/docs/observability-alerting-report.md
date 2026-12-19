@@ -62,7 +62,7 @@ flowchart LR
         Loki["Loki + Ruler :3100"]
         AM["Alertmanager :9093"]
         Secrets["Observability/secrets/ (ro, UID 65534)"]
-        Grafana["Grafana :3000 (SSH Tunnel)"]
+        Grafana["Grafana :3000"]
     end
 
     subgraph Docs["GitHub Runbooks (Observability/docs/runbooks.md)"]
