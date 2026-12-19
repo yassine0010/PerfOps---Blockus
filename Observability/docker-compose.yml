@@ -1,0 +1,107 @@
+# PerfOps Blokus — Unified Observability Stack (Linux VM Host-Loopback Mode)
+# All services use network_mode: host and bind strictly to 127.0.0.1 so internal
+# telemetry endpoints are never exposed on public network interfaces.
+# Access Grafana locally via SSH tunnel:
+#   ssh -L 3000:127.0.0.1:3000 <user>@<vm-ip>
+
+services:
+  prometheus:
+    image: prom/prometheus:latest
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=35d"
+      - "--web.listen-address=127.0.0.1:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  node-exporter:
+    image: prom/node-exporter:latest
+    network_mode: host
+    pid: host
+    restart: unless-stopped
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)"
+      - "--web.listen-address=127.0.0.1:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro,rslave
+
+  process-exporter:
+    image: ncabatoff/process-exporter:latest
+    network_mode: host
+    pid: host
+    restart: unless-stopped
+    cap_add:
+      - SYS_PTRACE
+      - DAC_READ_SEARCH
+    command:
+      - "--procfs=/host/proc"
+      - "--config.path=/config/process-exporter.yml"
+      - "--web.listen-address=127.0.0.1:9256"
+    volumes:
+      - /proc:/host/proc:ro
+      - ./process-exporter.yml:/config/process-exporter.yml:ro
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:latest
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "--nginx.scrape-uri=http://127.0.0.1:8080/stub_status"
+      - "--web.listen-address=127.0.0.1:9113"
+
+  loki:
+    image: grafana/loki:3.4.2
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "-config.file=/etc/loki/local-config.yaml"
+      - "-server.http-listen-address=127.0.0.1"
+      - "-server.grpc-listen-address=127.0.0.1"
+    volumes:
+      - loki-data:/loki
+
+  alloy:
+    image: grafana/alloy:latest
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./config.alloy:/etc/alloy/config.alloy:ro
+      - /var/lib/geoip:/etc/alloy/geoip:ro
+      - /var/log/nginx:/var/log/nginx:ro
+      - alloy-data:/var/lib/alloy/data
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:latest
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - GF_SERVER_HTTP_ADDR=127.0.0.1
+      - GF_SERVER_HTTP_PORT=3000
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+    depends_on:
+      - prometheus
+      - loki
+
+volumes:
+  prometheus-data:
+  loki-data:
+  alloy-data:
+  grafana-data:

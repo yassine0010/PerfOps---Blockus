@@ -101,12 +101,3 @@ $$\text{SLO-6} = \frac{\sum_{30\text{d}} \text{Successful Page Actions Completin
 
 ---
 
-## ⚙️ Operational Alerting vs. 30-Day Compliance
-
-While compliance is reported over a **rolling 30-day window**, operations and alerts use short-term Prometheus burn-rate windows:
-
-| Alert Tier | Lookback Window | Trigger Condition | Action Required |
-| :--- | :--- | :--- | :--- |
-| **Critical Page** | 15 minutes | Burn rate $> 14.4\times$ ($2\%$ budget consumed in 1 hour) | Immediate on-call escalation |
-| **Warning** | 1 hour | Burn rate $> 6\times$ ($5\%$ budget consumed in 6 hours) | Investigate service health & queue depth |
-| **Weekly Review** | 30 days | Remaining budget $< 10\%$ | Halt non-critical feature work; prioritize stability |

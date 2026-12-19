@@ -11,7 +11,7 @@
 - **Frontend (`client/`):** React 19, TypeScript 5.7, Vite 6.1, Vanilla CSS (warm light mobile-first layout, `max-width: 480px`), `lucide-react`, `canvas-confetti`, and procedural Web Audio API sound effects.
 - **Backend (`server/`):** Node.js, Express 4.21, `ws` 8.18 (WebSockets), `better-sqlite3` 13.0, `prom-client` 15.1, and `tsx` 4.19.
 - **Shared Engine (`shared/`):** Isomorphic TypeScript rules engine imported by the React client, Node.js server, and k6 load tests.
-- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Loki + Grafana Alloy GeoIP/ASN log enrichment (`Loki Configuration/`), 5 Grafana dashboards (`Dashboards/`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
+- **Observability, WAF & Load Testing:** 6 client/server SLIs & SLOs, custom Prometheus metrics (`/metrics`), Nginx + ModSecurity v3 + OWASP CRS (`nginx.conf`), Prometheus/Exporters + Loki + Grafana Alloy GeoIP/ASN + Grafana (`Observability/`), 5 Grafana dashboards (`Dashboards/`), k6 WebSocket/HTTP load tests (`load-test/`), and on-demand V8 CPU profiling (`server/src/profiler.ts`).
 
 ### Core Architectural Decisions:
 1. **Decoupled Client-Server:** WebSockets (`/ws` on port `3001`, proxied by Vite in dev on `:3000` and Nginx in production) drive real-time game state; Express HTTP REST handles authentication, profiles, leaderboards, client telemetry beacons (`/api/metrics/*`), Prometheus `/metrics`, and guarded V8 profiling (`/api/debug/profile/*`).
@@ -31,10 +31,10 @@ PerfOps - Blockus/
 ├── ARCHITECTURE.md                          # High-level system layers and Mermaid data flow diagram
 ├── blokus-online-architecture.md            # SRE scaling design notes (Redis, WS, k6, backpressure)
 ├── SLIs.md                                  # Definitions for SLI-1 through SLI-6
-├── SLOs.md                                  # 30-day SLO targets, error budgets, and burn-rate alerts
+├── SLOs.md                                  # 30-day SLO targets and error budgets
 ├── SLI_MEASUREMENT_GUIDE.md                 # End-to-end SLI instrumentation & PromQL guide
 ├── Custom_App_metrics_Measurement_Guide.md  # Non-SLI runtime, WS, game engine, and client metrics
-├── SECURITY_SETUP_GUIDE.md                  # ModSecurity WAF, GeoIP, Fail2Ban & auditd VM setup guide
+├── SETUP_GUIDE.md                           # Production VM setup: App/Nginx, Observability/Dashboards & Security
 ├── nginx.conf                               # Production Nginx proxy, TLS, WAF, rate limits, /stub_status
 ├── package.json                             # Root orchestration scripts (dev, build, k6, flamegraph)
 │
@@ -45,9 +45,12 @@ PerfOps - Blockus/
 │   ├── OS_Layer_Dashboard.json              # Host OS layer (USE Method)
 │   └── Security_WAF_Dashboard.json          # ModSecurity/WAF attack attribution via Loki + GeoIP
 │
-├── Loki Configuration/                      # Containerized log aggregation & visualization stack
+├── Observability/                           # Containerized metrics, logs & visualization stack
 │   ├── config.alloy                         # Grafana Alloy pipeline (Nginx logs + GeoLite2 Country/ASN)
-│   └── docker-compose.yml                   # Loki 3.4.2, Grafana Alloy, and Grafana services
+│   ├── docker-compose.yml                   # Prometheus, Exporters, Loki 3.4.2, Alloy & Grafana
+│   ├── prometheus.yml                       # Scrape targets (Blokus :3001, Node, Process & Nginx exporters)
+│   ├── process-exporter.yml                 # Process grouping rules (nginx, blokus-node, observability)
+│   └── grafana/provisioning/datasources/    # Auto-provisioned Prometheus & Loki Grafana datasources
 │
 ├── profiles/                                # Output directory for captured V8 .cpuprofile files
 │
@@ -222,9 +225,9 @@ npm run k6:profile   # builds bundle + runs k6 with PROFILE=true (10 VUs, 30s)
 npm run flamegraph   # opens load-test.cpuprofile in speedscope
 ```
 
-### Observability Log Stack (Loki + Alloy + Grafana):
+### Observability Stack (Prometheus, Exporters, Loki, Alloy & Grafana):
 ```bash
-cd "Loki Configuration" && docker compose up -d
+cd Observability && docker compose up -d
 ```
 
 ### Freeing Stale Dev Ports (3000 / 3001):
@@ -241,6 +244,6 @@ lsof -ti:3001 | xargs kill -9
 2. **Preserve the shared engine invariant:** Put all board geometry, piece shapes, text sanitization, and move validation/solver logic inside [`shared/`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/shared).
 3. **Respect WS protections & cooldowns:** Any bot, test client, or script interacting with `/ws` must honor `ACTION_COOLDOWNS`, the 200ms same-turn anti-replay window, the 20 msg/s rate limit, and `maxPayload: 4096`.
 4. **Keep SLI & custom metrics decoupled:** Authoritative SLIs live in [`server/src/sliMetrics.ts`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/server/src/sliMetrics.ts) (plus `appCounters` in `server.ts`); internal/runtime/diagnostic metrics live in [`server/src/customMetrics.ts`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/server/src/customMetrics.ts).
-5. **Keep all `.md` documentation in sync:** Preserve unrelated comments and specs, and **always update every relevant `.md` file whenever its related code, rules, protocol, metrics, security config, or workflow changes** — including [`AGENTS.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/AGENTS.md), [`README.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/README.md), [`ARCHITECTURE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/ARCHITECTURE.md), [`SLIs.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLIs.md), [`SLOs.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLOs.md), [`SLI_MEASUREMENT_GUIDE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLI_MEASUREMENT_GUIDE.md), [`Custom_App_metrics_Measurement_Guide.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Custom_App_metrics_Measurement_Guide.md), [`SECURITY_SETUP_GUIDE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SECURITY_SETUP_GUIDE.md), and [`load-test/README.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/load-test/README.md).
+5. **Keep all `.md` documentation in sync:** Preserve unrelated comments and specs, and **always update every relevant `.md` file whenever its related code, rules, protocol, metrics, security config, or workflow changes** — including [`AGENTS.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/AGENTS.md), [`README.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/README.md), [`ARCHITECTURE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/ARCHITECTURE.md), [`SLIs.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLIs.md), [`SLOs.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLOs.md), [`SLI_MEASUREMENT_GUIDE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SLI_MEASUREMENT_GUIDE.md), [`Custom_App_metrics_Measurement_Guide.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/Custom_App_metrics_Measurement_Guide.md), [`SETUP_GUIDE.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/SETUP_GUIDE.md), and [`load-test/README.md`](file:///Users/yassinebenayed/Desktop/Si%20Yessine/devops/projects/PerfOps%20-%20Blockus/load-test/README.md).
 
 > **Documentation Maintenance Rule:** Never leave `.md` documentation stale after a change. Whenever you modify architecture, directory layout, game rules, endpoints, metrics/SLIs, Nginx/WAF rules, or scripts, update all corresponding `.md` files in the same change.

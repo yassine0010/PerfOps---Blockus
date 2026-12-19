@@ -1,0 +1,47 @@
+# Process grouping rules for ncabatoff/process-exporter.
+# Order matters: a process joins the first matching group.
+
+process_names:
+  # Must match groupname=~".*nginx.*" in Dashboards/nginx_layer_Dashboard.json
+  - name: "nginx"
+    comm:
+      - nginx
+
+  # Blokus Node.js game & API server (matches compiled dist JS or tsx TS entrypoint)
+  - name: "blokus-node"
+    comm:
+      - node
+    cmdline:
+      - '.*server\.(js|ts).*'
+
+  # Any other Node.js processes
+  - name: "node"
+    comm:
+      - node
+
+  # Observability & Security services
+  - name: "prometheus"
+    comm:
+      - prometheus
+
+  - name: "loki"
+    comm:
+      - loki
+
+  - name: "alloy"
+    comm:
+      - alloy
+
+  - name: "grafana"
+    comm:
+      - grafana
+      - grafana-server
+
+  - name: "fail2ban"
+    comm:
+      - fail2ban-server
+
+  # Catch-all for remaining host processes in OS_Layer_Dashboard Top 10 CPU/Memory panels
+  - name: "{{.Comm}}"
+    cmdline:
+      - '.+'
