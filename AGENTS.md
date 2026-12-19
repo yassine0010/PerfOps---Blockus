@@ -46,6 +46,7 @@ PerfOps - Blockus/
 │   └── Security_WAF_Dashboard.json          # ModSecurity/WAF attack attribution via Loki + GeoIP
 │
 ├── docs/
+│   ├── observability-alerting-report.md     # Full observability, alerting, architecture & checklist report
 │   └── runbooks.md                          # Incident response runbooks for all 31 Prometheus & Loki alerts
 │
 ├── Observability/                           # Containerized metrics, logs, alerting & visualization stack

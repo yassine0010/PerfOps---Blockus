@@ -67,18 +67,18 @@ groups:
           runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#slo2slowjoins"
 
       - alert: SLO6SlowPages
-        expr: sum(increase(blokus_page_response_ms_count[24h])) - sum(increase(blokus_page_response_ms_bucket{le="500"}[24h])) >= 10
+        expr: sum(increase(blokus_page_response_ms_count[24h])) - sum(increase(blokus_page_response_ms_bucket{le="1000"}[24h])) >= 10
         for: 0m
         labels:
           severity: warning
           cadence: daily
         annotations:
-          summary: "SLI-6 daily slow page actions (>500ms) reached >= 10 in 24h"
+          summary: "SLI-6 daily slow page actions (>1000ms) reached >= 10 in 24h"
           description: >-
             At least 10 client-observed page/API actions (login, register, profile,
-            leaderboard) exceeded 500ms in the last 24 hours, indicating degrading API or
-            SQLite/scrypt performance ahead of the 1000ms SLO threshold. First action:
-            check page latency quantiles and correlate with CPU pressure or scrypt/SQLite
-            contention. Check: PerfOps_SLI_SLO_Dashboard ("SLI-6 Pages Speed" and
+            leaderboard) exceeded 1000ms (1 s) in the last 24 hours, eroding the 95.0%
+            SLI-6 Pages Speed error budget. First action: check page latency quantiles
+            and correlate with CPU pressure or scrypt/SQLite contention. Check:
+            PerfOps_SLI_SLO_Dashboard ("SLI-6 Pages Speed" and
             "Page latency (login, register, profile, leaderboard — client-observed)").
           runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/docs/runbooks.md#slo6slowpages"

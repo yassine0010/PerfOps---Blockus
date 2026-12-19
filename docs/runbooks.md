@@ -434,7 +434,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 ## SLO6SlowPages
 
 - **Severity:** `warning` (`cadence: daily`)
-- **What it means:** Over the past 24 hours, 10 or more successful client-observed page actions (`login`, `register`, `profile`, `leaderboard`) took `>= 500 ms` (`blokus_page_response_ms_count - blokus_page_response_ms_bucket{le="500"} >= 10`). This acts as an early warning (at 500 ms) ahead of the 1000 ms SLO-6 threshold (`>= 95.0%` under 1 s).
+- **What it means:** Over the past 24 hours, 10 or more successful client-observed page actions (`login`, `register`, `profile`, `leaderboard`) took `> 1000 ms` (`blokus_page_response_ms_count - blokus_page_response_ms_bucket{le="1000"} >= 10`), exceeding the 1000 ms (1 s) SLO-6 target (`>= 95.0%` under 1 s).
 - **Check first:** Open **PerfOps_SLI_SLO_Dashboard** (`SLI-6 Pages Speed`, `Page latency (login, register, profile, leaderboard — client-observed)`) and **nginx_layer_Dashboard** (`$request_time p50 / p95 / p99` and `$upstream_response_time p50 / p95 / p99`).
 - **Likely causes:**
   1. `crypto.scrypt` CPU work on `/api/login` or `/api/register` queuing behind another heavy request on the single Node.js thread.
@@ -442,7 +442,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   3. Nginx upstream retry delay (`111: Connection refused` to `:3002` in single-instance setup) or ModSecurity inspection overhead.
 - **First action:** Compare client-observed `Page latency` with Nginx `$upstream_response_time` (`p95: Nginx vs backend` in **nginx_layer_Dashboard**):
   - If `$upstream_response_time` is high, inspect `EventLoopLag`, SQLite disk `S · await`, and Nginx `error.log` for retries.
-  - If `$upstream_response_time` is fast (`< 50 ms`) while client latency is `> 500 ms`, the delay is client network / TLS / browser side.
+  - If `$upstream_response_time` is fast (`< 50 ms`) while client latency is `> 1000 ms`, the delay is client network / TLS / browser side.
 - **Escalate if:** Backend `$upstream_response_time p95` exceeds 300 ms or SLO-6 (`< 1000 ms`) 30-day compliance drops below `95.0%`.
 
 ---
