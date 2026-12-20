@@ -33,7 +33,7 @@ groups:
           runbook: "https://github.com/yassine0010/PerfOps---Blockus/blob/main/Observability/docs/runbooks.md#nodecpusaturated"
 
       - alert: RSSGrowing
-        expr: predict_linear(process_resident_memory_bytes{job="blokus-app"}[6h], 6*3600) > 0.8 * scalar(node_memory_MemTotal_bytes{instance="blokus-vm"})
+        expr: predict_linear(process_resident_memory_bytes{job="blokus-app"}[6h], 6*3600) > 0.8 * scalar(node_memory_MemTotal_bytes)
         for: 30m
         labels:
           severity: warning

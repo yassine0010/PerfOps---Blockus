@@ -81,9 +81,9 @@ flowchart LR
     Nginx --> NginxExp
 
     App -->|"scrape /metrics"| Prom
-    NodeExp -->|"blokus-vm"| Prom
-    ProcExp -->|"blokus-vm"| Prom
-    NginxExp -->|"blokus-vm"| Prom
+    NodeExp -->|"scrape :9100"| Prom
+    ProcExp -->|"scrape :9256"| Prom
+    NginxExp -->|"scrape :9113"| Prom
     Loki -->|"/metrics"| Prom
     AM -->|"/metrics"| Prom
 
@@ -113,15 +113,10 @@ flowchart LR
 1. **Host Loopback Isolation (`127.0.0.1` + `network_mode: host`):**
    * `nginx.conf` exposes `/stub_status` strictly on `127.0.0.1:8080` (`allow 127.0.0.1; deny all;`) and blocks public `/metrics` (`403`).
    * Running all 8 containers in `Observability/docker-compose.yml` with `network_mode: host` bound to `127.0.0.1` allows `nginx-exporter` to scrape `127.0.0.1:8080`, `prometheus` to scrape `127.0.0.1:3001`, `config.alloy` to push to `http://127.0.0.1:3100/loki/api/v1/push`, and `loki` / `prometheus` to fire alerts to `127.0.0.1:9093` — while keeping every monitoring port unreachable from the internet (UFW only opens `22`, `80`, `443`).
-2. **Cross-Exporter `instance` Alignment (`relabel_configs`):**
-   * [`OS_Layer_Dashboard.json`](../../Dashboards/OS_Layer_Dashboard.json) selects `$instance` from `node_uname_info` and uses it to filter `namedprocess_namegroup_*`.
-   * [`nginx_layer_Dashboard.json`](../../Dashboards/nginx_layer_Dashboard.json) selects `$instance` from `nginx_up` and queries `namedprocess_namegroup_open_filedesc{groupname=~".*nginx.*", instance=~"$instance"}`.
-   * `Observability/prometheus.yml` uses `relabel_configs` to set `instance: "blokus-vm"` on `node-exporter`, `process-exporter`, and `nginx-exporter` so cross-exporter queries match, while `blokus-app` keeps `127.0.0.1:3001` (and optional `:3002`) so [`App_Layer_Dashboard.json`](../../Dashboards/App_Layer_Dashboard.json) distinguishes Node.js workers.
-   * `RSSGrowing` in `app.yml` bridges `blokus-app` and `node-exporter` cleanly using `scalar(node_memory_MemTotal_bytes{instance="blokus-vm"})`.
-3. **Loki Single-Tenant Ruler Path (`fake`):**
+2. **Loki Single-Tenant Ruler Path (`fake`):**
    * `Observability/loki/loki-config.yml` sets `auth_enabled: false` and `ruler.storage.local.directory: /loki/rules`. In unauthenticated mode, Loki uses tenant ID `fake`, so `docker-compose.yml` mounts `./loki/rules:/loki/rules/fake:ro`.
-4. **Alertmanager & Runbook Routing Flow (`Observability/alertmanager/alertmanager.yml`):**
-   * **Alert routing:** Grouping uses `group_by: [alertname, instance]`, `group_wait: 30s`, `group_interval: 5m`, default `repeat_interval: 4h`:
+3. **Alertmanager & Runbook Routing Flow (`Observability/alertmanager/alertmanager.yml`):**
+   * **Alert routing:** Grouping uses `group_by: [alertname]`, `group_wait: 30s`, `group_interval: 5m`, default `repeat_interval: 4h`:
      * `alertname="Watchdog"` → `heartbeat` (`group_wait: 0s`, `group_interval: 1m`, `repeat_interval: 1m`, `send_resolved: false`).
      * `severity="page"` → `pagerduty` (`group_wait: 10s`, `repeat_interval: 1h`, `continue: true`, `send_resolved: true`) **and** falls through to `slack-ops` (`#blokus-alerts`).
      * `severity="security"` → `slack-security` (`#blokus-security`, `repeat_interval: 12h`, `send_resolved: false`).

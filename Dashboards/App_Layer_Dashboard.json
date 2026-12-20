@@ -35,30 +35,6 @@
         "query": "prometheus",
         "current": {},
         "hide": 0
-      },
-      {
-        "name": "instance",
-        "label": "Host",
-        "type": "query",
-        "datasource": {
-          "type": "prometheus",
-          "uid": "${datasource}"
-        },
-        "query": {
-          "query": "label_values(nodejs_eventloop_lag_p99_seconds, instance)",
-          "refId": "instance"
-        },
-        "definition": "label_values(nodejs_eventloop_lag_p99_seconds, instance)",
-        "refresh": 2,
-        "multi": true,
-        "includeAll": true,
-        "allValue": ".*",
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        },
-        "sort": 1,
-        "hide": 2
       }
     ]
   },
@@ -179,8 +155,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_eventloop_lag_p99_seconds{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} lag p99",
+          "expr": "nodejs_eventloop_lag_p99_seconds",
+          "legendFormat": "lag p99",
           "refId": "A",
           "editorMode": "code"
         }
@@ -251,8 +227,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(nodejs_gc_duration_seconds_sum{instance=~\"$instance\"}[$__rate_interval])*100",
-          "legendFormat": "{{instance}} GC",
+          "expr": "rate(nodejs_gc_duration_seconds_sum[$__rate_interval])*100",
+          "legendFormat": "GC",
           "refId": "A",
           "editorMode": "code"
         }
@@ -369,8 +345,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_heap_size_used_bytes{instance=~\"$instance\"} / nodejs_heap_size_total_bytes{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} heap used / total",
+          "expr": "nodejs_heap_size_used_bytes / nodejs_heap_size_total_bytes",
+          "legendFormat": "heap used / total",
           "refId": "A",
           "editorMode": "code"
         }
@@ -442,8 +418,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "process_resident_memory_bytes{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} RSS",
+          "expr": "process_resident_memory_bytes",
+          "legendFormat": "RSS",
           "refId": "A",
           "editorMode": "code"
         },
@@ -452,8 +428,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_heap_size_used_bytes{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} heap used",
+          "expr": "nodejs_heap_size_used_bytes",
+          "legendFormat": "heap used",
           "refId": "B",
           "editorMode": "code"
         },
@@ -462,8 +438,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_heap_size_total_bytes{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} heap total",
+          "expr": "nodejs_heap_size_total_bytes",
+          "legendFormat": "heap total",
           "refId": "C",
           "editorMode": "code"
         }
@@ -560,8 +536,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(process_cpu_seconds_total{instance=~\"$instance\"}[$__rate_interval])*100",
-          "legendFormat": "{{instance}} CPU",
+          "expr": "rate(process_cpu_seconds_total[$__rate_interval])*100",
+          "legendFormat": "CPU",
           "refId": "A",
           "editorMode": "code"
         }
@@ -632,8 +608,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "process_open_fds{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} open fds",
+          "expr": "process_open_fds",
+          "legendFormat": "open fds",
           "refId": "A",
           "editorMode": "code"
         },
@@ -642,8 +618,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "process_max_fds{instance=~\"$instance\"}",
-          "legendFormat": "Max fds {{instance}}",
+          "expr": "process_max_fds",
+          "legendFormat": "Max fds",
           "refId": "B",
           "editorMode": "code"
         }
@@ -787,8 +763,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "blokus_active_ws_connections{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} connections",
+          "expr": "blokus_active_ws_connections",
+          "legendFormat": "connections",
           "refId": "A",
           "editorMode": "code"
         }
@@ -839,8 +815,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, code)(rate(blokus_ws_disconnects_total{instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "{{instance}} code {{code}}",
+          "expr": "sum by (code)(rate(blokus_ws_disconnects_total[$__rate_interval]))",
+          "legendFormat": "code {{code}}",
           "refId": "A",
           "editorMode": "code"
         }
@@ -937,8 +913,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "blokus_ws_buffered_amount_bytes{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} buffered",
+          "expr": "blokus_ws_buffered_amount_bytes",
+          "legendFormat": "buffered",
           "refId": "A",
           "editorMode": "code"
         }
@@ -989,8 +965,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "rate(blokus_messages_received_total{instance=~\"$instance\"}[$__rate_interval])",
-          "legendFormat": "{{instance}} msg/s",
+          "expr": "rate(blokus_messages_received_total[$__rate_interval])",
+          "legendFormat": "msg/s",
           "refId": "A",
           "editorMode": "code"
         }
@@ -1072,8 +1048,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "blokus_active_ws_connections{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} connections",
+          "expr": "blokus_active_ws_connections",
+          "legendFormat": "connections",
           "refId": "A",
           "editorMode": "code"
         },
@@ -1082,8 +1058,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "nodejs_eventloop_lag_p99_seconds{instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} lag p99",
+          "expr": "nodejs_eventloop_lag_p99_seconds",
+          "legendFormat": "lag p99",
           "refId": "B",
           "editorMode": "code"
         }
@@ -1214,8 +1190,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, status)(blokus_active_rooms{instance=~\"$instance\"})",
-          "legendFormat": "{{instance}} {{status}}",
+          "expr": "sum by (status)(blokus_active_rooms)",
+          "legendFormat": "{{status}}",
           "refId": "A",
           "editorMode": "code"
         }
@@ -1266,8 +1242,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (instance, reason)(rate(blokus_moves_rejected_by_reason_total{instance=~\"$instance\"}[$__rate_interval]))",
-          "legendFormat": "{{instance}} {{reason}}",
+          "expr": "sum by (reason)(rate(blokus_moves_rejected_by_reason_total[$__rate_interval]))",
+          "legendFormat": "{{reason}}",
           "refId": "A",
           "editorMode": "code"
         }

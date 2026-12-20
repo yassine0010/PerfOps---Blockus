@@ -26,26 +26,16 @@ scrape_configs:
           # - "127.0.0.1:3002"
 
   # ─── Host OS Metrics (node_exporter) ────────────────────────────────────────
-  # Shares instance="blokus-vm" with process-exporter and nginx-exporter so
-  # OS_Layer_Dashboard.json $instance filters work across node_* and namedprocess_*.
   - job_name: "node-exporter"
     static_configs:
       - targets:
           - "127.0.0.1:9100"
-    relabel_configs:
-      - target_label: instance
-        replacement: "blokus-vm"
 
   # ─── Process Metrics (process-exporter) ─────────────────────────────────────
-  # Supplies namedprocess_namegroup_* metrics to OS_Layer_Dashboard.json and
-  # Nginx open FD counts (groupname=~".*nginx.*") to nginx_layer_Dashboard.json.
   - job_name: "process-exporter"
     static_configs:
       - targets:
           - "127.0.0.1:9256"
-    relabel_configs:
-      - target_label: instance
-        replacement: "blokus-vm"
 
   # ─── Nginx Proxy Metrics (nginx-prometheus-exporter) ────────────────────────
   # Scrapes http://127.0.0.1:8080/stub_status defined in nginx.conf.
@@ -53,9 +43,6 @@ scrape_configs:
     static_configs:
       - targets:
           - "127.0.0.1:9113"
-    relabel_configs:
-      - target_label: instance
-        replacement: "blokus-vm"
 
   # ─── Alertmanager Metrics ───────────────────────────────────────────────────
   - job_name: "alertmanager"

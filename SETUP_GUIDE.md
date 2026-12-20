@@ -120,9 +120,6 @@ All observability components live in [`Observability/`](Observability/) and run 
 | **Grafana Alloy** | `127.0.0.1:12345` | [`Observability/config.alloy`](Observability/config.alloy) — tails `/var/log/nginx/*.log` + GeoIP/ASN enrichment |
 | **Grafana** | `127.0.0.1:3000` | Auto-provisions `Prometheus` & `Loki` via [`datasources.yml`](Observability/grafana/provisioning/datasources/datasources.yml) |
 
-> **Why `relabel_configs` sets `instance: blokus-vm`:**
-> Both [OS_Layer_Dashboard.json](Dashboards/OS_Layer_Dashboard.json) (filtering via `node_uname_info`) and [nginx_layer_Dashboard.json](Dashboards/nginx_layer_Dashboard.json) (filtering via `nginx_up`) query `namedprocess_namegroup_*` with `{instance=~"$instance"}`. Unifying `instance="blokus-vm"` across `node-exporter`, `process-exporter`, and `nginx-exporter` in `prometheus.yml` keeps cross-exporter panels working seamlessly, while `blokus-app` keeps `127.0.0.1:3001` so individual Node.js workers stay distinct in [App_Layer_Dashboard.json](Dashboards/App_Layer_Dashboard.json).
-
 ---
 
 ### 2.1 GeoIP & ASN Enrichment Setup (MaxMind GeoLite2)
@@ -219,7 +216,6 @@ In Grafana, navigate to **Dashboards → New → Import** and import each JSON f
 
 2. **[`App_Layer_Dashboard.json`](Dashboards/App_Layer_Dashboard.json)**
    * **Datasource:** Select **Prometheus** (`${datasource}`).
-   * **Variables:** `$instance` automatically populates from `nodejs_eventloop_lag_p99_seconds` (e.g., `127.0.0.1:3001`).
    * **What it shows:** Event loop lag (`p99`), V8 GC time, heap usage & RSS memory, single-core CPU saturation, open vs max FDs, active WS connections, WS close codes (`1000`/`1006`/`1008`), backpressure (`bufferedAmount`), active rooms by status, and move rejection reasons.
 
 3. **[`OS_Layer_Dashboard.json`](Dashboards/OS_Layer_Dashboard.json)**
@@ -235,7 +231,7 @@ In Grafana, navigate to **Dashboards → New → Import** and import each JSON f
    * **Variables aligned with `nginx.conf`:**
      * `max_worker_connections`: `1024` (matches `worker_connections 1024;` in `nginx.conf`).
      * `max_nginx_fds`: `2048` (matches `worker_rlimit_nofile 2048;` in `nginx.conf`).
-   * **What it shows:** Active connections vs WS connections, dropped connections, Nginx open FDs (from `process-exporter` via `instance="blokus-vm"`), HTTP 2xx/3xx/4xx/5xx/429 rates, `request_time` & `upstream_response_time` quantiles, upstream balancing (`$upstream_addr`), and Nginx error log pattern counts.
+   * **What it shows:** Active connections vs WS connections, dropped connections, Nginx open FDs (from `process-exporter`), HTTP 2xx/3xx/4xx/5xx/429 rates, `request_time` & `upstream_response_time` quantiles, upstream balancing (`$upstream_addr`), and Nginx error log pattern counts.
 
 5. **[`Security_WAF_Dashboard.json`](Dashboards/Security_WAF_Dashboard.json)**
    * **Datasource:** Select **Loki** (`${loki}`).

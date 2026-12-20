@@ -313,7 +313,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 ## RSSGrowing
 
 - **Severity:** `warning`
-- **What it means:** Linear regression over the last 6 hours projects `blokus-app` resident set size (`process_resident_memory_bytes`) will exceed 80% of total VM RAM (`node_memory_MemTotal_bytes{instance="blokus-vm"}`) within the next 6 hours (`for: 30m`).
+- **What it means:** Linear regression over the last 6 hours projects `blokus-app` resident set size (`process_resident_memory_bytes`) will exceed 80% of total VM RAM (`node_memory_MemTotal_bytes`) within the next 6 hours (`for: 30m`).
 - **Check first:** Open **App_Layer_Dashboard** (`RSS vs heap`, `Heap used / heap total`, `Buffered amount (slow clients)`, and `Active rooms by status`).
 - **Likely causes:**
   1. Native/off-heap memory growth (V8 external buffers, `ws` send buffers from slow clients, or `better-sqlite3` handles).
