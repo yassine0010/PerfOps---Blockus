@@ -12,9 +12,9 @@ All monitoring, log aggregation, visualization, and alerting containers live und
 
 | Component / Tool | Loopback Address | Image / Source | Role & Configuration |
 | :--- | :--- | :--- | :--- |
-| **Blokus Node.js Backend** | `127.0.0.1:3001` | [`server/src/server.ts`](../../server/src/server.ts) | Exposes Prometheus `GET /metrics` combining SLI-1..6 counters/histograms ([`sliMetrics.ts`](../../server/src/sliMetrics.ts)) and Node runtime / WS / room / rejection-reason metrics ([`customMetrics.ts`](../../server/src/customMetrics.ts)). |
+| **Blokus Node.js Backend** | `127.0.0.1:3001` (`blokus@<port>`) | [`server/src/server.ts`](../../server/src/server.ts) | Managed via `systemd` template `blokus@.service`; exposes Prometheus `GET /metrics` combining SLI-1..6 counters/histograms ([`sliMetrics.ts`](../../server/src/sliMetrics.ts)) and Node runtime / WS / room / rejection-reason metrics ([`customMetrics.ts`](../../server/src/customMetrics.ts)). |
 | **Nginx Proxy & Stub Status** | `:80`, `:443`, `127.0.0.1:8080` | [`nginx.conf`](../../nginx.conf) | Blocks public `/metrics` and `/api/debug/profile/` (`403`), logs JSON access logs + error logs to `/var/log/nginx/`, and exposes `/stub_status` on `127.0.0.1:8080`. |
-| **Prometheus** | `127.0.0.1:9090` | `prom/prometheus:latest` | [`Observability/prometheus.yml`](../prometheus.yml) — `10s` scrape & evaluation intervals, `35d` TSDB retention (to cover `30d` SLO dashboards), evaluates 5 rule files under [`Observability/prometheus/rules/`](../prometheus/rules/). |
+| **Prometheus** | `127.0.0.1:9090` | `prom/prometheus:latest` | [`Observability/prometheus.yml`](../prometheus.yml) — `10s` scrape & evaluation intervals, `35d` TSDB retention (to cover `30d` SLO dashboards), `file_sd_configs` auto-discovering `blokus@<port>` targets via [`targets/blokus-app.json`](../prometheus/targets/blokus-app.json), and 5 rule files under [`Observability/prometheus/rules/`](../prometheus/rules/). |
 | **Node Exporter** | `127.0.0.1:9100` | `prom/node-exporter:latest` | Runs with `pid: host`, reads `/proc`, `/sys`, `/` (`/rootfs`), exposes USE-method host metrics (CPU, PSI, memory/swap/OOM, disk I/O, filesystems, inodes, network/TCP). |
 | **Process Exporter** | `127.0.0.1:9256` | `ncabatoff/process-exporter:latest` | [`Observability/process-exporter.yml`](../process-exporter.yml) — runs with `pid: host` + `SYS_PTRACE` and `DAC_READ_SEARCH` capabilities so `open_filedesc` works across host UIDs (`www-data`); groups `nginx`, `blokus-node`, `node`, `prometheus`, `loki`, `alloy`, `grafana`, `fail2ban`, plus `{{.Comm}}`. |
 | **Nginx Prometheus Exporter** | `127.0.0.1:9113` | `nginx/nginx-prometheus-exporter:latest` | Scrapes `http://127.0.0.1:8080/stub_status` and exposes `nginx_up`, `nginx_connections_active`, `nginx_connections_accepted`, `nginx_connections_handled`. |
@@ -46,7 +46,8 @@ All monitoring, log aggregation, visualization, and alerting containers live und
 ```mermaid
 flowchart LR
     subgraph VM["Ubuntu / Debian Production VM"]
-        App["Blokus Node.js :3001 (/metrics)"]
+        App["Blokus Node.js blokus@3001+ (/metrics)"]
+        Sync["sync-targets.sh -> targets/blokus-app.json"]
         Nginx["Nginx :80/:443 + :8080/stub_status"]
         NginxLogs["/var/log/nginx/access.log & error.log"]
         GeoDB["/var/lib/geoip/GeoLite2-*.mmdb"]
@@ -80,6 +81,8 @@ flowchart LR
     Kernel --> ProcExp
     Nginx --> NginxExp
 
+    App -.->|"ExecStartPost / StopPost"| Sync
+    Sync -.->|"file_sd (10s)"| Prom
     App -->|"scrape /metrics"| Prom
     NodeExp -->|"scrape :9100"| Prom
     ProcExp -->|"scrape :9256"| Prom
@@ -112,7 +115,8 @@ flowchart LR
 
 1. **Host Loopback Isolation (`127.0.0.1` + `network_mode: host`):**
    * `nginx.conf` exposes `/stub_status` strictly on `127.0.0.1:8080` (`allow 127.0.0.1; deny all;`) and blocks public `/metrics` (`403`).
-   * Running all 8 containers in `Observability/docker-compose.yml` with `network_mode: host` bound to `127.0.0.1` allows `nginx-exporter` to scrape `127.0.0.1:8080`, `prometheus` to scrape `127.0.0.1:3001`, `config.alloy` to push to `http://127.0.0.1:3100/loki/api/v1/push`, and `loki` / `prometheus` to fire alerts to `127.0.0.1:9093` — while keeping every monitoring port unreachable from the internet (UFW only opens `22`, `80`, `443`).
+   * Running all 8 containers in `Observability/docker-compose.yml` with `network_mode: host` bound to `127.0.0.1` allows `nginx-exporter` to scrape `127.0.0.1:8080`, `prometheus` to scrape every `blokus@<port>` backend discovered via [`Observability/prometheus/targets/blokus-app.json`](../prometheus/targets/blokus-app.json), `config.alloy` to push to `http://127.0.0.1:3100/loki/api/v1/push`, and `loki` / `prometheus` to fire alerts to `127.0.0.1:9093` — while keeping every monitoring port unreachable from the internet (UFW only opens `22`, `80`, `443`).
+   * `blokus@.service` runs [`Observability/prometheus/sync-targets.sh`](../prometheus/sync-targets.sh) on start/stop to sync enabled or active `blokus@*.service` ports into `blokus-app.json` (mounted as the `./prometheus/targets` directory so atomic renames remain visible inside Docker, preserving `AppDown` on crashes while removing clean `disable --now` scale-downs). [`Dashboards/App_Layer_Dashboard.json`](../../Dashboards/App_Layer_Dashboard.json) labels each backend (`{{instance}}`) and provides a `Backend` (`$instance`) selector.
 2. **Loki Single-Tenant Ruler Path (`fake`):**
    * `Observability/loki/loki-config.yml` sets `auth_enabled: false` and `ruler.storage.local.directory: /loki/rules`. In unauthenticated mode, Loki uses tenant ID `fake`, so `docker-compose.yml` mounts `./loki/rules:/loki/rules/fake:ro`.
 3. **Alertmanager & Runbook Routing Flow (`Observability/alertmanager/alertmanager.yml`):**

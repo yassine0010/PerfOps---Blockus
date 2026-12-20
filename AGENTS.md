@@ -54,16 +54,14 @@ PerfOps - Blockus/
 │   ├── loki/
 │   │   ├── loki-config.yml              # Loki 3.4.2 single-tenant config + local Ruler -> :9093
 │   │   └── rules/{nginx,security}.yml   # LogQL proxy, upstream, auth, scanner, 429 & WAF rules
-│   ├── prometheus/rules/
-│   │   ├── availability.yml             # Watchdog, AppDown, NginxDown, MonitoringTargetDown
-│   │   ├── os.yml                       # Host memory, OOM, disk, inode, swap & CPU pressure
-│   │   ├── app.yml                      # Event loop, CPU, RSS, heap, WS buffer & room leaks
-│   │   ├── slo.yml                      # SLO-1..SLO-4 & SLO-6 threshold & daily count rules
-│   │   └── security.yml                 # WS 1008 kicks & anti_replay/not_your_turn spikes
+│   ├── prometheus/
+│   │   ├── rules/                       # availability, os, app, slo & security PromQL alerts
+│   │   ├── targets/blokus-app.json      # file_sd target list auto-synced by blokus@.service
+│   │   └── sync-targets.sh              # Syncs enabled/active blokus@<port> units for Prom
 │   ├── config.alloy                     # Grafana Alloy pipeline (Nginx logs + GeoLite2)
 │   ├── docker-compose.yml               # Prometheus, Alertmanager, Exporters, Loki, Alloy & Grafana
 │   ├── process-exporter.yml             # Process groups (nginx, blokus-node, observability)
-│   └── prometheus.yml                   # Scrape targets (Blokus, Exporters, Alertmanager, Loki)
+│   └── prometheus.yml                   # Scrape config (file_sd blokus-app + exporters + Loki + AM)
 │
 ├── profiles/                        # Captured V8 .cpuprofile outputs
 │

@@ -14,16 +14,14 @@ alerting:
 scrape_configs:
   # ─── Blokus Node.js Backend (SLI 1–6 & App Layer Metrics) ───────────────────
   # Nginx blocks public /metrics with 403, so Prometheus scrapes Node.js locally.
-  # Keeps per-process instance labels (e.g. 127.0.0.1:3001) so App_Layer_Dashboard.json
-  # can distinguish individual Node.js instances when scaling horizontally.
+  # Uses file_sd_configs auto-updated by systemd blokus@.service (sync-targets.sh)
+  # and keeps per-backend instance labels (e.g. 127.0.0.1:3001, 127.0.0.1:3002).
   - job_name: "blokus-app"
     metrics_path: "/metrics"
-    static_configs:
-      - targets:
-          - "127.0.0.1:3001"
-          # Uncomment below if running a second Node.js backend instance (:3002)
-          # matching nginx.conf upstream blokus_backend:
-          # - "127.0.0.1:3002"
+    file_sd_configs:
+      - files:
+          - "/etc/prometheus/targets/blokus-app.json"
+        refresh_interval: 10s
 
   # ─── Host OS Metrics (node_exporter) ────────────────────────────────────────
   - job_name: "node-exporter"

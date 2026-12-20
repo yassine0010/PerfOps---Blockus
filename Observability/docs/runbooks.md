@@ -41,24 +41,24 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 ## AppDown
 
 - **Severity:** `page`
-- **What it means:** Prometheus cannot scrape `job="blokus-app"` (`up{job="blokus-app"} == 0` for 2 minutes). The Node.js Blokus backend (`127.0.0.1:3001`, or `:3002` if multi-instance is enabled) is crashed, frozen, or unreachable; players cannot create/join rooms, play WebSocket matches, or authenticate.
-- **Check first:** Immediately verify whether the systemd service and local HTTP health endpoint are up on the VM, and check **App_Layer_Dashboard** (`Active WebSocket connections`) and **PerfOps_SLI_SLO_Dashboard** (`SLI-1 App Availability`).
+- **What it means:** Prometheus cannot scrape `job="blokus-app"` (`up{job="blokus-app"} == 0` for 2 minutes). The Node.js Blokus backend instance (`{{ $labels.instance }}`, e.g., `127.0.0.1:3001` or `:3002`) is crashed, frozen, or unreachable; players routed to it cannot create/join rooms, play WebSocket matches, or authenticate.
+- **Check first:** Immediately verify whether the `blokus@<port>` systemd unit and local HTTP health endpoint are up on the VM, and check **App_Layer_Dashboard** (`Active WebSocket connections`) and **PerfOps_SLI_SLO_Dashboard** (`SLI-1 App Availability`).
 - **Likely causes:**
-  1. `blokus.service` crashed (uncaught exception, V8 OOM, or `better-sqlite3` write failure on `server/data/blokus.db`).
-  2. `blokus.service` is stopped or stuck during a manual restart/deploy.
-  3. Port `3001` conflict or broken TypeScript/dependency change in `/var/www/blokus/server`.
-- **First action:** **Restore service first, diagnose second.** Restart `blokus` immediately and confirm `/health` responds, then inspect logs:
+  1. `blokus@3001` (or the alerted `blokus@<port>` unit) crashed (uncaught exception, V8 OOM, or `better-sqlite3` write failure on `server/data/blokus.db`).
+  2. The `blokus@<port>` unit stopped unexpectedly or hung during a manual restart/deploy (intentional scale-downs should use `systemctl disable --now blokus@<port>`).
+  3. Port conflict or broken TypeScript/dependency change in `/var/www/blokus/server`.
+- **First action:** **Restore service first, diagnose second.** Restart the alerted backend instance (`blokus@3001`, or matching port from `instance`) immediately and confirm `/health` responds, then inspect logs:
   ```bash
-  # 1. Restore service first
-  sudo systemctl restart blokus
+  # 1. Restore service first (replace 3001 with the alerted port if scaled out)
+  sudo systemctl restart blokus@3001
   curl -fsS http://127.0.0.1:3001/health
 
   # 2. Diagnose second (after /health is 200 OK)
-  sudo systemctl status blokus --no-pager
-  sudo journalctl -u blokus -n 100 --no-pager
+  sudo systemctl status blokus@3001 --no-pager
+  sudo journalctl -u blokus@3001 -n 100 --no-pager
   ```
-  If a recent deploy broke startup, roll back the commit or restore the previous build and restart `blokus`. Note that active in-memory matches are lost on process restart (`GameRoom` state lives in RAM).
-- **Escalate if:** `blokus.service` fails to stay healthy after restart, `journalctl -u blokus` shows repeated crashes or SQLite corruption in `/var/www/blokus/server/data/blokus.db`, or `/health` stays unreachable.
+  If a recent deploy broke startup, roll back the commit or restore the previous build and restart `blokus@<port>`. Note that active in-memory matches are lost on process restart (`GameRoom` state lives in RAM).
+- **Escalate if:** `blokus@<port>` fails to stay healthy after restart, `journalctl -u blokus@3001` shows repeated crashes or SQLite corruption in `/var/www/blokus/server/data/blokus.db`, or `/health` stays unreachable.
 
 ---
 
@@ -125,8 +125,8 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   docker stats --no-stream
 
   # If Prometheus/Loki/Alloy is starving the game server, restart the offending container;
-  # if blokus RSS is runaway and OOM is imminent, restart blokus cleanly:
-  # sudo systemctl restart blokus
+  # if blokus RSS is runaway and OOM is imminent, restart the instance cleanly:
+  # sudo systemctl restart blokus@3001
   ```
   After stabilizing available RAM above 15%, check **App_Layer_Dashboard** (`RSS vs heap`, `Buffered amount (slow clients)`, `Active rooms by status`) and `dmesg -T | grep -i oom` to diagnose what drove the growth.
 - **Escalate if:** Available memory continues dropping after restarting the top consumer, or the VM simply lacks enough physical RAM for the combined Blokus + Observability + ModSecurity footprint and needs vertical scaling or swap/memory limits tuned.
@@ -145,7 +145,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **First action:** **Restore service first, diagnose second.** Immediately verify all critical services are running and restart any killed service before digging into forensics:
   ```bash
   # 1. Restore affected services first
-  sudo systemctl is-active blokus nginx || sudo systemctl restart blokus nginx
+  sudo systemctl is-active blokus@3001 nginx || sudo systemctl restart blokus@3001 nginx
   cd /var/www/blokus/Observability && docker compose ps
   curl -fsS http://127.0.0.1:3001/health
 
@@ -286,7 +286,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   sleep 15
   curl -fsS -X POST http://127.0.0.1:3001/api/debug/profile/stop
   ```
-  Inspect the resulting `.cpuprofile` in Speedscope or Chrome DevTools (`npm run flamegraph`) to pinpoint the blocking function, and check whether adding the second Node.js worker (`127.0.0.1:3002` in `nginx.conf` and `Observability/prometheus.yml`) is needed.
+  Inspect the resulting `.cpuprofile` in Speedscope or Chrome DevTools (`npm run flamegraph`) to pinpoint the blocking function, and check whether scaling out another Node.js worker (`sudo systemctl enable --now blokus@3002`, plus enabling `127.0.0.1:3002` in `nginx.conf`) is needed.
 - **Escalate if:** `p99` lag stays above 100 ms outside peak load tests, or causes `SLI-3 Move Speed` (< 200 ms) or `SLI-5 Connection Stability` (heartbeat timeouts) to degrade.
 
 ---
@@ -305,7 +305,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   curl -fsS http://127.0.0.1:3001/api/debug/profile/status
   curl -fsS -X POST http://127.0.0.1:3001/api/debug/profile/start && sleep 15 && curl -fsS -X POST http://127.0.0.1:3001/api/debug/profile/stop
   ```
-  If legitimate player concurrency exceeds one Node.js core, enable the second backend instance on `127.0.0.1:3002` (supported in `nginx.conf` `upstream blokus_backend` with `ip_hash`).
+  If legitimate player concurrency exceeds one Node.js core, enable a second backend instance (`sudo systemctl enable --now blokus@3002`) and uncomment `server 127.0.0.1:3002` in `nginx.conf` `upstream blokus_backend` (`ip_hash`); Prometheus discovers `:3002` automatically via `file_sd_configs`.
 - **Escalate if:** CPU stays > 80% with low active rooms/connections (indicating a hot loop bug) or CPU saturation is causing `EventLoopLag` / `SLO3SlowMoves`.
 
 ---
@@ -322,7 +322,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **First action:** Compare RSS vs V8 Heap in **App_Layer_Dashboard** (`RSS vs heap`):
   - If Heap is flat while RSS grows, inspect `Buffered amount (slow clients)` and `Open file descriptors vs limit` for lingering sockets or native buffers.
   - If Heap is also growing, follow [`HeapFloorGrowing`](#heapfloorgrowing).
-  Schedule a graceful `sudo systemctl restart blokus` during a low-traffic window before RSS threatens `MemoryLow`.
+  Schedule a graceful `sudo systemctl restart blokus@3001` (or the affected `blokus@<port>` instance) during a low-traffic window before RSS threatens `MemoryLow`.
 - **Escalate if:** RSS climbs monotonically across restarts under steady traffic, requiring heap/native memory profiling.
 
 ---
@@ -337,7 +337,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   2. Event listener or timer closures retained after WebSocket disconnects.
 - **First action:** Compare `Active rooms by status` and `Active WebSocket connections` against `Heap used / heap total`:
   - If active rooms/connections grew proportionally over those 6 hours, verify whether load simply increased; if rooms/connections returned to baseline yet the heap floor stayed elevated, a leak exists.
-  - Check `journalctl -u blokus -n 100` for any cleanup errors and plan a controlled `sudo systemctl restart blokus` during low traffic if heap nears `heap_size_total`.
+  - Check `journalctl -u blokus@3001 -n 100` for any cleanup errors and plan a controlled `sudo systemctl restart blokus@3001` during low traffic if heap nears `heap_size_total`.
 - **Escalate if:** The post-GC heap floor continues rising > 30% per 6h after traffic returns to baseline (requires heap snapshot analysis and code fix).
 
 ---
@@ -350,7 +350,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **Likely causes:**
   1. One or more clients on stalled mobile/congested networks not ACKing TCP writes until the 60s Nginx `proxy_read_timeout` or 15s WS ping timeout closes them.
   2. Large or high-frequency broadcast fan-out (e.g., load test or chat/room spam) hitting slow consumers.
-- **First action:** Watch `Buffered amount (slow clients)` over 5–10 minutes to see if the 15s WS heartbeat timeout (terminates after 2 missed pongs = ~45s) clears the stalled socket(s). Check `journalctl -u blokus` and `/var/log/nginx/error.log` for WS disconnect/timeout patterns.
+- **First action:** Watch `Buffered amount (slow clients)` over 5–10 minutes to see if the 15s WS heartbeat timeout (terminates after 2 missed pongs = ~45s) clears the stalled socket(s). Check `journalctl -u blokus@3001` and `/var/log/nginx/error.log` for WS disconnect/timeout patterns.
 - **Escalate if:** `blokus_ws_buffered_amount_bytes` keeps climbing past 20–50 MB without dropping (meaning slow sockets are not being terminated promptly and risk OOM).
 
 ---
@@ -365,7 +365,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   2. An `IN_PROGRESS` room stuck with bot-only/ghost players or an uncleaned turn timer preventing transition to `FINISHED`.
 - **First action:** Monitor `Active rooms by status` for one more 5-minute cycle:
   - If `WAITING` rooms drop to 0 after the 30m idle TTL expires, no bug exists.
-  - If `IN_PROGRESS` or `FINISHED` rooms remain stuck at `> 0` with `0` connections for > 40 minutes, inspect `sudo journalctl -u blokus -n 100` for exceptions inside `RoomManager` / `GameRoom` cleanup and restart `blokus` during a zero-connection window (`sudo systemctl restart blokus`).
+  - If `IN_PROGRESS` or `FINISHED` rooms remain stuck at `> 0` with `0` connections for > 40 minutes, inspect `sudo journalctl -u blokus@3001 -n 100` for exceptions inside `RoomManager` / `GameRoom` cleanup and restart `blokus@3001` during a zero-connection window (`sudo systemctl restart blokus@3001`).
 - **Escalate if:** `FINISHED` or `IN_PROGRESS` rooms persist indefinitely at `0` WS connections (indicates a room lifecycle / timer leak in `server/src/roomManager.ts` or `gameRoom.ts`).
 
 ---
@@ -379,7 +379,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   1. Intermittent `5xx` errors from `blokus` or `nginx` upstream errors (`Connection refused` to `:3002` if single-instance `nginx.conf` was not edited).
   2. Client network disconnects / tab closes triggering the 15s backend `pendingAttempts` watchdog in `server/src/server.ts`.
   3. Earlier `AppDown` or `NginxDown` blip during the 24h window.
-- **First action:** Inspect the timestamps of `Bad events per minute` on **PerfOps_SLI_SLO_Dashboard** and correlate with `/var/log/nginx/error.log`, `journalctl -u blokus`, and Loki (`{job="nginx", log_type="access"} | json | status=~"5.."`). Check if `Error budget remaining (30 d)` for SLO-1 is still healthy.
+- **First action:** Inspect the timestamps of `Bad events per minute` on **PerfOps_SLI_SLO_Dashboard** and correlate with `/var/log/nginx/error.log`, `journalctl -u 'blokus@*'`, and Loki (`{job="nginx", log_type="access"} | json | status=~"5.."`). Check if `Error budget remaining (30 d)` for SLO-1 is still healthy.
 - **Escalate if:** Failures are ongoing right now (`Bad events per minute > 0`) or the 30-day SLO-1 error budget is below 25%.
 
 ---
@@ -395,7 +395,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   3. `not_in_room` / `not_in_progress` / `invalid_input`: Stale client UI state or malformed WS message.
 - **First action:** Identify the `reason` label in **App_Layer_Dashboard** (`Rejected moves per second by reason`):
   - If `anti_replay` or tampered client testing, verify no UI regression exists and check `WSKicksSpike`.
-  - If geometry validation (`touching_edge`, `no_corner_contact`, `starting_corner`, `illegal_placement`) fired from a real browser session, inspect `journalctl -u blokus` around that timestamp to check for a `shared/validator.ts` vs client preview desync.
+  - If geometry validation (`touching_edge`, `no_corner_contact`, `starting_corner`, `illegal_placement`) fired from a real browser session, inspect `journalctl -u 'blokus@*'` around that timestamp to check for a `shared/validator.ts` vs client preview desync.
 - **Escalate if:** Geometry or `piece_already_placed` rejections occur repeatedly during normal browser gameplay (client/server desync bug) or SLO-4 (`>= 99.9%`) error budget drops significantly.
 
 ---
@@ -451,13 +451,13 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 
 - **Severity:** `security`
 - **What it means:** More than 20 WebSocket connections were closed with RFC code `1008` (Policy Violation) in the last 10 minutes (`sum(increase(blokus_ws_disconnects_total{code="1008"}[10m])) > 20`). In `server/src/server.ts`, code `1008` is triggered when a client exceeds the 20 msg/s WebSocket rate limit for 3 consecutive violation windows (or violates WS policy).
-- **Check first:** Open **App_Layer_Dashboard** (`Disconnects per second by close code` and `Messages received per second`), and check `journalctl -u blokus` + **Security_WAF_Dashboard** (`Top 10 IPs (failed requests)`).
+- **Check first:** Open **App_Layer_Dashboard** (`Disconnects per second by close code` and `Messages received per second`), and check `journalctl -u 'blokus@*'` + **Security_WAF_Dashboard** (`Top 10 IPs (failed requests)`).
 - **Likely causes:**
   1. Automated spam/flood bot connecting to `/ws` and exceeding the 20 msg/s limit.
   2. Misconfigured load-test script (`load-test/`) or buggy client loop failing to honor `ACTION_COOLDOWNS`.
 - **First action:** Inspect Node.js and Nginx logs for the source IPs opening `/ws` connections and verify whether `nginx.conf` `limit_conn conn_per_ip 20;` and `general_limit` are curbing the flood:
   ```bash
-  sudo journalctl -u blokus --since "15 minutes ago" | grep -E "1008|rate|limit|kick" | tail -n 50
+  sudo journalctl -u 'blokus@*' --since "15 minutes ago" | grep -E "1008|rate|limit|kick" | tail -n 50
   sudo grep '"request_uri":"/ws"' /var/log/nginx/access.log | tail -n 50
   ```
   If an abusive IP is hammering `/ws`, verify Fail2Ban status (`sudo fail2ban-client status`) or block the IP via UFW/Nginx if needed.
@@ -473,7 +473,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **Likely causes:**
   1. Modified client / automated script trying to replay `PLACE_PIECE` messages rapidly or play out of turn.
   2. Client UI bug failing to disable placement while waiting for `MOVE_ACCEPTED`, or stale turn state after reconnect.
-- **First action:** Inspect recent `journalctl -u blokus` logs and `App_Layer_Dashboard` (`Messages received per second`, `Disconnects per second by close code`) to distinguish a single abusive script from a widespread client UI issue.
+- **First action:** Inspect recent `journalctl -u 'blokus@*'` logs and `App_Layer_Dashboard` (`Messages received per second`, `Disconnects per second by close code`) to distinguish a single abusive script from a widespread client UI issue.
 - **Escalate if:** The spike accompanies `WSKicksSpike` or unauthorized script traffic in production, or affects multiple legitimate browser users (UI turn-lock bug).
 
 ---
@@ -484,21 +484,21 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **What it means:** Loki detected `"no live upstreams"` in Nginx error logs (`{job="nginx", log_type="error"} |= "no live upstreams"`) within the last 5 minutes. Nginx marked **every** backend server in `upstream blokus_backend` (`127.0.0.1:3001` and `127.0.0.1:3002`) as down (`max_fails=3 fail_timeout=10s`) and is returning `502 Bad Gateway` to all API and WebSocket traffic.
 - **Check first:** Immediately check `blokus` service status and `/health` on `:3001` (and `:3002` if configured), plus **nginx_layer_Dashboard** (`Error log events by pattern` and `Recent error log lines`).
 - **Likely causes:**
-  1. `blokus.service` crashed, stopped, or is unresponsive (`AppDown` may also fire).
-  2. `blokus` is alive on `:3001` (or slow/saturated), while `:3002` is unconfigured/not running and `:3001` hit `max_fails=3` within 10s (e.g., slow request or brief restart).
+  1. `blokus@3001` (or all configured `blokus@<port>` instances) crashed, stopped, or is unresponsive (`AppDown` may also fire).
+  2. `blokus@3001` is alive (or slow/saturated), while `:3002` is unconfigured/not running and `:3001` hit `max_fails=3` within 10s (e.g., slow request or brief restart).
   3. Nginx `proxy_connect_timeout 5s` / `proxy_read_timeout 15s` tripped during a Node.js event-loop stall.
 - **First action:** **Restore upstream availability first, diagnose second.**
   ```bash
   # 1. Restore backend service and verify Nginx can reach it immediately
-  curl -fsS http://127.0.0.1:3001/health || sudo systemctl restart blokus
-  sudo systemctl status blokus --no-pager
+  curl -fsS http://127.0.0.1:3001/health || sudo systemctl restart blokus@3001
+  sudo systemctl status 'blokus@*' --no-pager
 
   # 2. Diagnose second: check Nginx error log and upstream config
   sudo tail -n 50 /var/log/nginx/error.log
   sudo grep -A5 "upstream blokus_backend" /etc/nginx/nginx.conf
   ```
   If running a single instance on `:3001`, ensure `server 127.0.0.1:3002 ...;` is commented out in `/etc/nginx/nginx.conf` (per `SETUP_GUIDE.md` §1.3) and reload Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
-- **Escalate if:** `blokus.service` is running and responds on `127.0.0.1:3001/health`, yet Nginx still logs `no live upstreams` or `502` errors after reloading Nginx.
+- **Escalate if:** `blokus@3001` is running and responds on `127.0.0.1:3001/health`, yet Nginx still logs `no live upstreams` or `502` errors after reloading Nginx.
 
 ---
 
@@ -515,7 +515,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   sudo grep -E "upstream timed out|Connection refused" /var/log/nginx/error.log | tail -n 30
   ```
   - If errors point to `127.0.0.1:3002` and you only run one `blokus` instance, comment out `server 127.0.0.1:3002` in `/etc/nginx/nginx.conf`, test with `sudo nginx -t`, and run `sudo systemctl reload nginx`.
-  - If errors are `upstream timed out` against `127.0.0.1:3001`, check `blokus` logs (`journalctl -u blokus`) and **App_Layer_Dashboard** (`Event loop lag p99`).
+  - If errors are `upstream timed out` against `127.0.0.1:3001`, check `blokus` logs (`journalctl -u blokus@3001`) and **App_Layer_Dashboard** (`Event loop lag p99`).
 - **Escalate if:** Timeouts continue on `127.0.0.1:3001` while `blokus` CPU and event loop look healthy, or if it escalates to `NoLiveUpstreams`.
 
 ---
@@ -533,7 +533,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   ```bash
   sudo grep -E '"status":"5[0-9]{2}"' /var/log/nginx/access.log | tail -n 30
   sudo tail -n 40 /var/log/nginx/error.log
-  sudo journalctl -u blokus -n 50 --no-pager
+  sudo journalctl -u blokus@3001 -n 50 --no-pager
   ```
   Verify `curl -fsS http://127.0.0.1:3001/health` and fix the failing endpoint or upstream.
 - **Escalate if:** `500` errors originate inside Express/SQLite routes (`userStore.ts`) or `502`/`504` persists without upstream recovery.
