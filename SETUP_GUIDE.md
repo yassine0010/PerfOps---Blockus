@@ -2,7 +2,7 @@
 
 Step-by-step production setup on an **Ubuntu / Debian Linux VM**, organized into three chapters:
 
-1. **[Chapter 1 — Production App & Nginx Setup](#chapter-1--production-app--nginx-setup):** Build the frontend/backend, run the Blokus Node.js server via `systemd`, and configure Nginx + TLS.
+1. **[Chapter 1 — Production App & Nginx Setup](#chapter-1--production-app--nginx-setup):** Build the app, configure Nginx + TLS, understand and run backends via the `systemd` template (`blokus@.service`), and scale backends up/down.
 2. **[Chapter 2 — Observability Stack & Dashboards Configuration](#chapter-2--observability-stack--dashboards-configuration):** Configure GeoLite2 enrichment, deploy Prometheus, Alertmanager, Exporters, Loki, Alloy, and Grafana (`Observability/`), import & tune all 5 dashboards in `Dashboards/`, and configure alerting secrets.
 3. **[Chapter 3 — Security Setup](#chapter-3--security-setup):** Enable ModSecurity v3 + OWASP CRS WAF, configure `Fail2Ban` jails for SSH and JSON Nginx logs, enable Linux kernel auditing (`auditd`), and verify firewall rules.
 
@@ -32,63 +32,9 @@ Step-by-step production setup on an **Ubuntu / Debian Linux VM**, organized into
 
 ---
 
-### 1.2 Create the `systemd` Template Service (`/etc/systemd/system/blokus@.service`)
+### 1.2 Deploy `nginx.conf` & Provision TLS
 
-Create a `systemd` template unit so each Blokus Node.js backend runs on its instance port (`%i`, starting with `blokus@3001`) using `tsx` from `WorkingDirectory=/var/www/blokus/server` (matching `package.json` so SQLite persists to `server/data/blokus.db`). The `ExecStartPost` and `ExecStopPost` hooks run `sync-targets.sh` as root (`+`) so enabled or active backends automatically register in Prometheus without restarting Prometheus:
-
-```bash
-sudo tee /etc/systemd/system/blokus@.service > /dev/null <<'EOF'
-[Unit]
-Description=PerfOps Blokus Game & API Server (port %i)
-After=network.target
-
-[Service]
-Type=simple
-User=www-data
-Group=www-data
-WorkingDirectory=/var/www/blokus/server
-Environment=NODE_ENV=production
-Environment=PORT=%i
-ExecStart=/var/www/blokus/server/node_modules/.bin/tsx src/server.ts
-ExecStartPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
-ExecStopPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
-Restart=always
-RestartSec=3
-LimitNOFILE=65535
-
-[Install]
-WantedBy=multi-user.target
-EOF
-```
-
-Ensure `www-data` owns the SQLite database directory, make `sync-targets.sh` executable, and enable the primary instance on port `3001`:
-
-```bash
-sudo install -d -m 750 -o www-data -g www-data /var/www/blokus/server/data
-sudo chown -R www-data:www-data /var/www/blokus/server/data
-sudo chmod +x /var/www/blokus/Observability/prometheus/sync-targets.sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now blokus@3001
-sudo systemctl status blokus@3001
-```
-
-Verify the server and generated Prometheus target file locally:
-
-```bash
-curl -s http://127.0.0.1:3001/health
-curl -s http://127.0.0.1:3001/metrics | head -n 20
-cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
-```
-
-**Adding or removing backend instances on the same VM:**
-* **Scale up (`:3002`, `:3003`, …):** Run `sudo systemctl enable --now blokus@3002` (Prometheus auto-discovers `127.0.0.1:3002` within `10s`), then uncomment/add `server 127.0.0.1:3002 ...;` in `/etc/nginx/nginx.conf` `upstream blokus_backend` and reload Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
-* **Clean scale down:** Remove/comment out the backend in `/etc/nginx/nginx.conf` and reload Nginx first, then run `sudo systemctl disable --now blokus@3002` (`disable --now` removes the target cleanly so `AppDown` will not trigger; crashes of `enabled` units stay in `blokus-app.json` so `AppDown` still pages).
-
----
-
-### 1.3 Deploy `nginx.conf` & Provision TLS
-
-`nginx.conf` serves `client/dist`, proxies `/api/*` and `/ws` to `blokus_backend`, blocks public `/metrics` and `/api/debug/profile/` with `403`, writes JSON access logs for Alloy/Loki, and exposes `http://127.0.0.1:8080/stub_status` for `nginx-prometheus-exporter`.
+`nginx.conf` serves `client/dist`, proxies `/api/*` and `/ws` to `upstream blokus_backend`, blocks public `/metrics` and `/api/debug/profile/` with `403`, writes JSON access logs for Alloy/Loki, and exposes `http://127.0.0.1:8080/stub_status` for `nginx-prometheus-exporter`.
 
 1. Back up the default Nginx config and copy `nginx.conf`:
    ```bash
@@ -98,8 +44,8 @@ cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
 2. Update `/etc/nginx/nginx.conf` for your environment:
    * Replace `blokus.example.com` with your domain name.
    * Confirm `root /var/www/blokus/client/dist;` matches your built frontend path.
-   * **Single-instance note:** `nginx.conf` lists both `127.0.0.1:3001` and `127.0.0.1:3002` in `upstream blokus_backend`. If you are only running a single `blokus@3001` instance, comment out `server 127.0.0.1:3002 ...;` in `nginx.conf` (otherwise Nginx will retry half of requests against `:3002` and log `111: Connection refused`).
-   * **Before Chapter 3:** If you have not yet installed ModSecurity (see [Chapter 3](#chapter-3--security-setup)), temporarily comment out `load_module`, `modsecurity on;`, and `modsecurity_rules_file` in `/etc/nginx/nginx.conf` until you complete Section 3.1, or run Section 3.1 before running `nginx -t`.
+   * **Single-instance note:** `nginx.conf` lists both `127.0.0.1:3001` and `127.0.0.1:3002` inside `upstream blokus_backend`. Because you are starting with a single backend (`blokus@3001` in Section 1.3), comment out `server 127.0.0.1:3002 ...;` now (otherwise Nginx will retry half of requests against `:3002` and log `111: Connection refused`).
+   * **Before Chapter 3:** If you have not yet installed ModSecurity (see [Chapter 3](#chapter-3--security-setup)), temporarily comment out `load_module`, `modsecurity on;`, and `modsecurity_rules_file` in `/etc/nginx/nginx.conf` until you complete Section 3.1, or install ModSecurity first.
    * *(If your Ubuntu/Debian Nginx version is older than `1.25.1`, replace `http2 on;` with `http2` on the `listen 443 ssl` lines: `listen 443 ssl http2 reuseport;`.)*
 3. Obtain TLS certificates (if not yet issued) and reload Nginx:
    ```bash
@@ -110,6 +56,158 @@ cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
    ```bash
    curl -s http://127.0.0.1:8080/stub_status
    ```
+
+---
+
+### 1.3 Understand & Create the `systemd` Template Service (`blokus@.service`)
+
+#### What is a `systemd` template unit (`@`) and how does it work?
+
+Normally, `/etc/systemd/system/blokus.service` defines **one** hardcoded process (for example, fixed to `PORT=3001`). If you later wanted a second backend on `3002`, you would have to duplicate the file as `blokus-3002.service` and edit it by hand.
+
+A **`systemd` template unit** (`/etc/systemd/system/blokus@.service`, ending in `@.service`) is a **single reusable blueprint**:
+* Whatever text you type after `@` when running `systemctl` becomes the **`%i` variable** inside the unit file. Here, we pass the port number:
+  * `blokus@3001` → `%i` is `3001` → sets `Environment=PORT=3001`
+  * `blokus@3002` → `%i` is `3002` → starts an independent second Node.js process with `Environment=PORT=3002`
+* Each instance runs independently with its own PID, restart policy, and logs (`journalctl -u blokus@3001` vs. `journalctl -u blokus@3002`) — all managed by one file.
+
+How the directives inside `blokus@.service` work together:
+
+| Directive | What it does |
+| :--- | :--- |
+| `User=www-data` / `Group=www-data` | Runs the Node.js server unprivileged as `www-data` instead of `root`. |
+| `WorkingDirectory=/var/www/blokus/server` | Matches `package.json` so `userStore.ts` writes SQLite (`WAL`) to `server/data/blokus.db`. |
+| `Environment=PORT=%i` | Passes the port from `blokus@<port>` into `server/src/server.ts` so each instance listens on its own port (`3001`, `3002`, …). |
+| `ExecStartPost=+/.../sync-targets.sh` | Runs automatically right after any `blokus@<port>` starts. The `+` tells `systemd` to run *only this script* with root permissions (so it can write `blokus-app.json` while Node stays `www-data`). |
+| `ExecStopPost=+/.../sync-targets.sh` | Runs automatically right after any `blokus@<port>` stops. |
+
+**How `sync-targets.sh` keeps Prometheus accurate:** Whenever a `blokus@<port>` instance starts or stops, [`sync-targets.sh`](Observability/prometheus/sync-targets.sh) checks `systemd` for every `blokus@*.service` unit that is **enabled** (set to run on boot) **or currently active**, and atomically writes `host:port` targets (`"127.0.0.1:3001"`, etc.) into [`Observability/prometheus/targets/blokus-app.json`](Observability/prometheus/targets/blokus-app.json):
+* **Crash detection preserved:** If an `enabled` backend (`blokus@3001`) crashes, it stays **enabled**, so `sync-targets.sh` keeps it in `blokus-app.json` → Prometheus scrapes it, gets `up == 0`, and **`AppDown` still pages**.
+* **Clean scale-down:** When you stop and disable an extra backend (`systemctl disable --now blokus@3002`), it is neither enabled nor active, so `sync-targets.sh` removes it from `blokus-app.json` → Prometheus stops scraping it within `10s` with **no false `AppDown` alert**.
+
+#### Create the unit file and start the primary backend (`:3001`)
+
+1. Write `/etc/systemd/system/blokus@.service`:
+   ```bash
+   sudo tee /etc/systemd/system/blokus@.service > /dev/null <<'EOF'
+   [Unit]
+   Description=PerfOps Blokus Game & API Server (port %i)
+   After=network.target
+
+   [Service]
+   Type=simple
+   User=www-data
+   Group=www-data
+   WorkingDirectory=/var/www/blokus/server
+   Environment=NODE_ENV=production
+   Environment=PORT=%i
+   ExecStart=/var/www/blokus/server/node_modules/.bin/tsx src/server.ts
+   ExecStartPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
+   ExecStopPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
+   Restart=always
+   RestartSec=3
+   LimitNOFILE=65535
+
+   [Install]
+   WantedBy=multi-user.target
+   EOF
+   ```
+2. Set directory/script permissions, reload `systemd` once so it reads the new template file, and start `blokus@3001`:
+   ```bash
+   sudo install -d -m 750 -o www-data -g www-data /var/www/blokus/server/data
+   sudo chown -R www-data:www-data /var/www/blokus/server/data
+   sudo chmod +x /var/www/blokus/Observability/prometheus/sync-targets.sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now blokus@3001
+   sudo systemctl status blokus@3001
+   ```
+3. Verify the Node.js process, generated Prometheus target file, and end-to-end Nginx proxy:
+   ```bash
+   curl -s http://127.0.0.1:3001/health
+   curl -s http://127.0.0.1:3001/metrics | head -n 20
+   cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
+   curl -s https://<YOUR_DOMAIN>/health
+   ```
+
+---
+
+### 1.4 Scaling Backends Up & Down (Same VM)
+
+Use this procedure whenever you want to add or remove extra `blokus@<port>` workers (`:3002`, `:3003`, …) alongside `:3001`.
+
+**What reloads automatically vs. what you reload manually:**
+
+| Component | What happens during scaling | Reload / Restart needed? |
+| :--- | :--- | :--- |
+| **`systemd` (`blokus@.service`)** | `enable --now` / `disable --now` instantiates `%i` and runs `sync-targets.sh` | **No `daemon-reload`** (only needed if you edit `blokus@.service` itself) |
+| **Prometheus (`blokus-app` job)** | Re-reads `Observability/prometheus/targets/blokus-app.json` via `file_sd_configs` every **10s** | **No reload or container restart** |
+| **Grafana (`App_Layer_Dashboard.json`)** | Queries Prometheus for `instance` values and labels series by `{{instance}}` | **No reload** (refresh dashboard / use `Backend` dropdown) |
+| **Nginx (`upstream blokus_backend`)** | Only routes player traffic to ports listed in `/etc/nginx/nginx.conf` | **Yes — edit `nginx.conf` + `sudo nginx -t && sudo systemctl reload nginx`** |
+
+#### A. Scaling Up (Adding `:3002`)
+
+Always **start & verify the backend first**, then send Nginx traffic to it:
+
+1. **Start and enable the new backend instance:**
+   ```bash
+   sudo systemctl enable --now blokus@3002
+   sudo systemctl status blokus@3002 --no-pager
+   ```
+2. **Verify `:3002` is healthy and automatically registered in `blokus-app.json`:**
+   ```bash
+   curl -fsS http://127.0.0.1:3002/health
+   cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
+   ```
+3. **Add `:3002` to Nginx and reload gracefully:**
+   Edit `/etc/nginx/nginx.conf` (`upstream blokus_backend`) to uncomment `server 127.0.0.1:3002 ...;` (or add new ports):
+   ```nginx
+   upstream blokus_backend {
+       ip_hash;
+       server 127.0.0.1:3001 max_fails=3 fail_timeout=10s;
+       server 127.0.0.1:3002 max_fails=3 fail_timeout=10s;
+       keepalive 32;
+   }
+   ```
+   Test configuration syntax and reload Nginx without dropping active workers:
+   ```bash
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+4. **Confirm Prometheus & Grafana show `:3002` (no Prometheus restart needed):**
+   Within `10s`, Prometheus scrapes `:3002` automatically:
+   ```bash
+   curl -s http://127.0.0.1:9090/api/v1/targets | python3 -m json.tool | grep -E '"job"|"instance"|"scrapeUrl"|"health"'
+   ```
+   In **App_Layer_Dashboard**, refresh or open the **Backend** (`$instance`) dropdown — `127.0.0.1:3002` appears automatically.
+
+#### B. Scaling Down Cleanly (Removing `:3002`)
+
+Always **remove Nginx traffic first, then disable + stop the unit** so players don't hit `502`/`Connection refused` and Prometheus doesn't fire a false `AppDown` page.
+
+> **In-memory room note:** Because active `GameRoom` state lives in each Node process's RAM, stopping `blokus@3002` ends any match still running on `:3002`. Remove `:3002` from Nginx first, then wait until active rooms on `:3002` finish before stopping it.
+
+1. **Remove `:3002` from Nginx and reload first:**
+   Comment out `server 127.0.0.1:3002 ...;` in `/etc/nginx/nginx.conf` (`upstream blokus_backend`), then test and reload Nginx:
+   ```bash
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+2. **Wait for active matches on `:3002` to finish:**
+   Check **App_Layer_Dashboard** → **Active rooms by status** (filtered to `127.0.0.1:3002`) or check locally until `WAITING`/`IN_PROGRESS` counts reach `0`:
+   ```bash
+   curl -s http://127.0.0.1:3002/metrics | grep '^blokus_active_rooms'
+   ```
+3. **Disable AND stop the instance in one command:**
+   ```bash
+   sudo systemctl disable --now blokus@3002
+   ```
+   *(Running `disable --now` unlinks the boot symlink first and then stops the service, so `ExecStopPost=sync-targets.sh` removes `127.0.0.1:3002` from `blokus-app.json` cleanly. If you accidentally ran `systemctl stop` before `systemctl disable`, run `sudo /var/www/blokus/Observability/prometheus/sync-targets.sh` afterward to clear the disabled port.)*
+4. **Verify `:3002` was removed from Prometheus targets:**
+   ```bash
+   cat /var/www/blokus/Observability/prometheus/targets/blokus-app.json
+   ```
+
+#### C. Crash vs. Rolling Restart (`AppDown`)
+* **Rolling restart (`sudo systemctl restart blokus@3001`):** `blokus@3001` remains `enabled`, so `blokus-app.json` keeps `"127.0.0.1:3001"` and scrapes resume automatically (`AppDown` requires `2m` of downtime before paging).
+* **Unexpected crash (`blokus@3002` fails repeatedly while enabled):** `"127.0.0.1:3002"` stays in `blokus-app.json`, `up{job="blokus-app",instance="127.0.0.1:3002"}` drops to `0`, and `AppDown` pages after `2m`.
 
 ---
 

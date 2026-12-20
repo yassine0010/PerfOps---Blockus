@@ -425,7 +425,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   1. Slow TLS / WebSocket `/ws` handshake under Nginx connection pressure or client mobile network latency.
   2. `blokus` event loop blocking during `CREATE_ROOM` / `JOIN_ROOM` or `nginx` upstream retry against dead `:3002` when running single-instance.
 - **First action:** Check **nginx_layer_Dashboard** (`$upstream_response_time p50 / p95 / p99`, `Error log events by pattern`) and **App_Layer_Dashboard** (`Event loop lag p99`):
-  - Confirm `server 127.0.0.1:3002` is commented out in `/etc/nginx/nginx.conf` if only `:3001` is running (per `SETUP_GUIDE.md` §1.3).
+  - Confirm `server 127.0.0.1:3002` is commented out in `/etc/nginx/nginx.conf` if only `:3001` is running (per `SETUP_GUIDE.md` §1.2).
   - Check if slow joins coincide with `EventLoopLag` or `NginxUpstreamErrors`.
 - **Escalate if:** Slow joins are caused by Nginx upstream timeouts or server event-loop stalls, or SLO-2 30-day compliance falls below `95.0%`.
 
@@ -497,7 +497,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   sudo tail -n 50 /var/log/nginx/error.log
   sudo grep -A5 "upstream blokus_backend" /etc/nginx/nginx.conf
   ```
-  If running a single instance on `:3001`, ensure `server 127.0.0.1:3002 ...;` is commented out in `/etc/nginx/nginx.conf` (per `SETUP_GUIDE.md` §1.3) and reload Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
+  If running a single instance on `:3001`, ensure `server 127.0.0.1:3002 ...;` is commented out in `/etc/nginx/nginx.conf` (per `SETUP_GUIDE.md` §1.2) and reload Nginx (`sudo nginx -t && sudo systemctl reload nginx`).
 - **Escalate if:** `blokus@3001` is running and responds on `127.0.0.1:3001/health`, yet Nginx still logs `no live upstreams` or `502` errors after reloading Nginx.
 
 ---
@@ -508,7 +508,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
 - **What it means:** Loki counted more than 5 `"upstream timed out"` or `"Connection refused"` lines in `/var/log/nginx/error.log` over 5 minutes (`{job="nginx", log_type="error"} |~ "upstream timed out|Connection refused"`). Players are experiencing `502`/`504` errors or upstream failover retries.
 - **Check first:** Open **nginx_layer_Dashboard** (`Error log events by pattern`, `Recent error log lines`, and `$upstream_response_time p50 / p95 / p99`), and inspect `/var/log/nginx/error.log`.
 - **Likely causes:**
-  1. **Single-instance `nginx.conf` pitfall (`SETUP_GUIDE.md` §1.3):** `upstream blokus_backend` still lists `127.0.0.1:3002` when only `:3001` is running, causing `111: Connection refused` on half of requests before retrying `:3001`.
+  1. **Single-instance `nginx.conf` pitfall (`SETUP_GUIDE.md` §1.2):** `upstream blokus_backend` still lists `127.0.0.1:3002` when only `:3001` is running, causing `111: Connection refused` on half of requests before retrying `:3001`.
   2. `blokus` restarting briefly or hanging past Nginx's `proxy_read_timeout 15s` / `proxy_connect_timeout 5s` (or `60s` on `/ws`).
 - **First action:** Check the exact error lines in `/var/log/nginx/error.log`:
   ```bash
