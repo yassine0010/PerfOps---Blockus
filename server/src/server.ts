@@ -1,45 +1,21 @@
 import crypto from 'crypto';
+import fs from 'fs';
 import express from 'express';
 import http from 'http';
+import type { AddressInfo } from 'net';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PLAYER_COLORS, sanitizeDisplayText } from '../../shared/board.ts';
 import type { ClientMessage, ServerMessage } from '../../shared/types.ts';
 import type { GameRoom, RoomSocket } from './gameRoom.ts';
 import { RoomManager } from './roomManager.ts';
-import { userStore } from './userStore.ts';
+import { createUserStore, getDefaultUserStore, type UserStore } from './userStore.ts';
 import { sliMetrics } from './sliMetrics.ts';
 import { customMetrics } from './customMetrics.ts';
 import { cpuProfiler } from './profiler.ts';
 import { SliAttemptTracker } from './sliAttemptTracker.ts';
-import { redisCluster, type ClusterEnvelope } from './redisCluster.ts';
-
-const app = express();
-const server = http.createServer(app);
-
-// ─── Anti-Slowloris & Connection Timeouts ─────────────────────
-// Mitigates Slowloris attacks where malicious clients trickle HTTP headers slowly.
-server.headersTimeout = 6000;   // Max 6s to receive complete HTTP headers (Node default: 60s)
-server.requestTimeout = 15000;  // Max 15s for total HTTP request lifecycle (Node default: 300s)
-server.keepAliveTimeout = 5000; // 5s idle keep-alive interval between requests
-
-// Handle premature client disconnects and header timeouts cleanly
-server.on('clientError', (err: any, socket) => {
-  if (err.code === 'ECONNRESET' || !socket.writable) {
-    return;
-  }
-  if (err.code === 'ERR_HTTP_REQUEST_TIMEOUT') {
-    socket.end('HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n');
-    return;
-  }
-  socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-});
-
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 }); // 4 KB max per WS message
-
-const roomManager = new RoomManager();
-
-app.use(express.json({ limit: '10kb' })); // Reject oversized HTTP bodies
-app.use(express.text({ type: ['text/plain', 'text/*'], limit: '10kb' }));
+import { redisCluster, type ClusterCoordinator, type ClusterEnvelope } from './redisCluster.ts';
 
 // ─── WebSocket Rate Limiting Helpers ──────────────────────────
 
@@ -130,25 +106,6 @@ function recordTurnActionCooldown(state: WsRateState, action: string, turnKey: s
   state.turnActionState.set(action, { turnKey, timestamp: Date.now() });
 }
 
-// CORS — allow cross-origin from the Vite dev server (and LAN IPs)
-app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-  res.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
-  if (req.method === 'OPTIONS') return res.sendStatus(204);
-  next();
-});
-
-// ─── HTTP API ROUTES (Phase 2: §9.2) ────────────────────────
-
-// Health Check
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    timestamp: Date.now()
-  });
-});
-
 function isLoopbackAddress(addr: string | undefined): boolean {
   if (!addr) return false;
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -181,113 +138,6 @@ function requireProfilerAccess(req: express.Request, res: express.Response, next
   return res.status(403).json({ error: 'Forbidden: profiler endpoints are restricted to localhost' });
 }
 
-// ─── On-Demand V8 CPU Profiler Endpoints (for Load Testing) ───
-app.post('/api/debug/profile/start', requireProfilerAccess, async (req, res) => {
-  try {
-    const result = await cpuProfiler.start();
-    res.json(result);
-  } catch (err: any) {
-    console.error('[Profiler] Failed to start:', err);
-    res.status(500).json({ error: err?.message || 'Failed to start profiler' });
-  }
-});
-
-app.post('/api/debug/profile/stop', requireProfilerAccess, async (req, res) => {
-  try {
-    const rawFilename = req.body?.filename;
-    if (rawFilename !== undefined && typeof rawFilename !== 'string') {
-      return res.status(400).json({ error: 'Invalid filename' });
-    }
-    const result = await cpuProfiler.stop(rawFilename || 'load-test.cpuprofile');
-    res.json(result);
-  } catch (err: any) {
-    console.error('[Profiler] Failed to stop:', err);
-    const status = err?.message?.includes('Invalid') ? 400 : 500;
-    res.status(status).json({ error: err?.message || 'Failed to stop profiler' });
-  }
-});
-
-app.get('/api/debug/profile/status', requireProfilerAccess, (req, res) => {
-  res.json(cpuProfiler.getStatus());
-});
-
-// POST /api/register
-app.post('/api/register', async (req, res) => {
-  try {
-    const { username, password, displayName } = req.body || {};
-    if (
-      typeof username !== 'string' ||
-      typeof password !== 'string' ||
-      !username ||
-      !password ||
-      (displayName !== undefined && typeof displayName !== 'string')
-    ) {
-      return res.status(400).json({ success: false, error: 'Valid username and password strings are required' });
-    }
-    const result = await userStore.register(username, password, displayName);
-    if (!result.success) {
-      return res.status(result.statusCode || 400).json({ success: false, error: result.error });
-    }
-    res.json({ success: true, token: result.token, user: result.user });
-  } catch (err) {
-    console.error('[API] Register error:', err);
-    res.status(500).json({ success: false, error: 'Internal server error' });
-  }
-});
-
-// POST /api/login
-app.post('/api/login', async (req, res) => {
-  try {
-    const { username, password } = req.body || {};
-    if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
-      return res.status(400).json({ success: false, error: 'Valid username and password strings are required' });
-    }
-    const result = await userStore.login(username, password);
-    if (!result.success) {
-      return res.status(result.statusCode || 401).json({ success: false, error: result.error });
-    }
-    res.json({ success: true, token: result.token, user: result.user });
-  } catch (err) {
-    console.error('[API] Login error:', err);
-    res.status(500).json({ success: false, error: 'Internal server error' });
-  }
-});
-
-// POST /api/logout
-app.post('/api/logout', (req, res) => {
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
-  if (token) userStore.logout(token);
-  res.json({ success: true });
-});
-
-// GET /api/me — current authenticated user
-app.get('/api/me', (req, res) => {
-  const token = (req.headers.authorization || '').replace('Bearer ', '');
-  const user = userStore.getUserByToken(token);
-  if (!user) return res.status(401).json({ error: 'Not authenticated' });
-  res.json({ user });
-});
-
-// GET /api/profile/:id
-app.get('/api/profile/:id', (req, res) => {
-  const profile = userStore.getProfile(req.params.id);
-  if (!profile) return res.status(404).json({ error: 'User not found' });
-  res.json(profile);
-});
-
-// GET /api/leaderboard
-app.get('/api/leaderboard', (req, res) => {
-  const players = userStore.getLeaderboard(25);
-  res.json({ players });
-});
-
-// ─── SLI-1 App Overall Availability (reported by the client) ───
-// The client sends "attempt started" immediately via navigator.sendBeacon when an action starts.
-// If a matching response arrives, the client sends "attempt-finish" (success / failure / excluded).
-// If the tab is closed with no response at all, the watchdog timer fires and counts it as a failure.
-const attemptTracker = new SliAttemptTracker({ store: redisCluster.createAttemptStore() });
-const MAX_JOIN_BATCH = 50;
-
 function parseMetricBody(req: express.Request): any {
   if (typeof req.body === 'object' && req.body !== null) return req.body;
   if (typeof req.body === 'string') {
@@ -300,153 +150,311 @@ function parseMetricBody(req: express.Request): any {
   return {};
 }
 
-// POST /api/metrics/attempt-start
-app.post('/api/metrics/attempt-start', async (req, res) => {
-  try {
-    const body = parseMetricBody(req);
-    const { attemptId, action } = body;
-    if (!attemptId || typeof attemptId !== 'string') {
-      return res.status(400).json({ error: 'Missing or invalid attemptId' });
+export interface CreateBlokusServerOptions {
+  dbPath?: string;
+  userStore?: UserStore;
+  cluster?: ClusterCoordinator;
+  attemptTimeoutMs?: number;
+}
+
+export function createBlokusServer(options?: CreateBlokusServerOptions) {
+  const app = express();
+  const server = http.createServer(app);
+
+  // ─── Anti-Slowloris & Connection Timeouts ─────────────────────
+  // Mitigates Slowloris attacks where malicious clients trickle HTTP headers slowly.
+  server.headersTimeout = 6000;   // Max 6s to receive complete HTTP headers (Node default: 60s)
+  server.requestTimeout = 15000;  // Max 15s for total HTTP request lifecycle (Node default: 300s)
+  server.keepAliveTimeout = 5000; // 5s idle keep-alive interval between requests
+
+  // Handle premature client disconnects and header timeouts cleanly
+  server.on('clientError', (err: any, socket) => {
+    if (err.code === 'ECONNRESET' || !socket.writable) {
+      return;
     }
-    await attemptTracker.startAttempt(attemptId, String(action || 'unknown'));
-    res.sendStatus(204);
-  } catch (err) {
-    console.error('[SLI-1] Error starting attempt:', err);
-    res.sendStatus(500);
-  }
-});
-
-// POST /api/metrics/attempt-finish
-app.post('/api/metrics/attempt-finish', async (req, res) => {
-  try {
-    const body = parseMetricBody(req);
-    const { attemptId, outcome } = body;
-    if (!attemptId || typeof attemptId !== 'string') {
-      return res.status(400).json({ error: 'Missing or invalid attemptId' });
+    if (err.code === 'ERR_HTTP_REQUEST_TIMEOUT') {
+      socket.end('HTTP/1.1 408 Request Timeout\r\nConnection: close\r\n\r\n');
+      return;
     }
-    if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'excluded') {
-      return res.status(400).json({ error: 'Invalid outcome' });
-    }
-    await attemptTracker.finishAttempt(attemptId, outcome);
-    res.sendStatus(204);
-  } catch (err) {
-    console.error('[SLI-1] Error finishing attempt:', err);
-    res.sendStatus(500);
-  }
-});
+    socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+  });
 
-// POST /api/metrics/join-duration (SLI-2: client reports how long the join took)
-app.post('/api/metrics/join-duration', (req, res) => {
-  const body = parseMetricBody(req);
-  const durationMs = Number(body.durationMs);
-  if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
-    return res.status(400).json({ error: 'Invalid durationMs' });
-  }
-  sliMetrics.recordJoinDuration(durationMs);
-  res.sendStatus(204);
-});
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 }); // 4 KB max per WS message
 
-// POST /api/metrics/move-duration (SLI-3: client reports round-trip time from send to confirmation)
-app.post('/api/metrics/move-duration', (req, res) => {
-  const body = parseMetricBody(req);
-  const durationMs = Number(body.durationMs);
-  if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
-    return res.status(400).json({ error: 'Invalid durationMs' });
-  }
-  sliMetrics.recordMoveDuration(durationMs);
-  res.sendStatus(204);
-});
+  const cluster: ClusterCoordinator = options?.cluster ?? redisCluster;
+  const ownsStore = !options?.userStore && Boolean(options?.dbPath);
+  const store: UserStore = options?.userStore ?? (options?.dbPath ? createUserStore(options.dbPath) : getDefaultUserStore());
+  const roomManager = new RoomManager(cluster);
+  const attemptTracker = new SliAttemptTracker({
+    timeoutMs: options?.attemptTimeoutMs,
+    store: cluster.createAttemptStore(),
+  });
+  const MAX_JOIN_BATCH = 50;
 
-// POST /api/metrics/page-duration (SLI-6: client reports full page action duration)
-app.post('/api/metrics/page-duration', (req, res) => {
-  const body = parseMetricBody(req);
-  const durationMs = Number(body.durationMs);
-  if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
-    return res.status(400).json({ error: 'Invalid durationMs' });
-  }
-  sliMetrics.recordPageDuration(durationMs);
-  res.sendStatus(204);
-});
+  app.use(express.json({ limit: '10kb' })); // Reject oversized HTTP bodies
+  app.use(express.text({ type: ['text/plain', 'text/*'], limit: '10kb' }));
 
-// POST /api/metrics/join (batch endpoint for backward compatibility)
-app.post('/api/metrics/join', (req, res) => {
-  const outcomes = req.body?.outcomes;
-  if (!Array.isArray(outcomes) || outcomes.length === 0 || outcomes.length > MAX_JOIN_BATCH) {
-    return res.status(400).json({ error: 'Invalid outcomes' });
-  }
-  for (const outcome of outcomes) {
-    if (outcome !== 'success' && outcome !== 'failure') {
-      return res.status(400).json({ error: 'Invalid outcome' });
-    }
-  }
+  // CORS — allow cross-origin from the Vite dev server (and LAN IPs)
+  app.use((req, res, next) => {
+    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    next();
+  });
 
-  attemptTracker.recordBatchOutcomes(outcomes);
+  // ─── HTTP API ROUTES (Phase 2: §9.2) ────────────────────────
 
-  res.sendStatus(204);
-});
-
-// POST /api/metrics/client-events (client-observed events: ws_disconnect, move_rejected, messages_received)
-app.post('/api/metrics/client-events', (req, res) => {
-  const body = parseMetricBody(req);
-  if (Array.isArray(body?.events)) {
-    for (const ev of body.events) {
-      customMetrics.recordClientEvent(ev);
-    }
-  } else if (body && body.type) {
-    customMetrics.recordClientEvent(body);
-  }
-  res.sendStatus(204);
-});
-
-// GET /metrics (Prometheus text format)
-app.get('/metrics', async (req, res) => {
-  try {
-    // Refresh dynamic gauges before returning Prometheus scrape
-    customMetrics.setActiveRooms(roomManager.getRoomStatusCounts());
-    let totalBuffered = 0;
-    wss.clients.forEach((c) => {
-      totalBuffered += (c as any).bufferedAmount || 0;
+  app.get('/health', (req, res) => {
+    res.json({
+      status: 'ok',
+      timestamp: Date.now()
     });
-    customMetrics.setWsBufferedAmount(totalBuffered);
+  });
 
-    const customText = await customMetrics.toPrometheusText();
-    const { attempts, success } = attemptTracker.counters;
-    const sliText = [
-      '# HELP blokus_app_actions_total Key user actions across the app (Host/Join, login, menus).',
-      '# TYPE blokus_app_actions_total counter',
-      `blokus_app_actions_total ${attempts}`,
-      '# HELP blokus_app_actions_success_total Successful key user actions.',
-      '# TYPE blokus_app_actions_success_total counter',
-      `blokus_app_actions_success_total ${success}`,
-      '# HELP blokus_join_attempts_total Alias for compatibility with join queries.',
-      '# TYPE blokus_join_attempts_total counter',
-      `blokus_join_attempts_total ${attempts}`,
-      '# HELP blokus_join_success_total Alias for compatibility with join queries.',
-      '# TYPE blokus_join_success_total counter',
-      `blokus_join_success_total ${success}`,
-      '',
-      // SLI 2–6 metrics
-      sliMetrics.toPrometheusText(),
-      '',
-      // 4.3 Custom Application Metrics (Runtime, WS Layer, Engine)
-      customText,
-      ''
-    ].join('\n');
+  // ─── On-Demand V8 CPU Profiler Endpoints (for Load Testing) ───
+  app.post('/api/debug/profile/start', requireProfilerAccess, async (req, res) => {
+    try {
+      const result = await cpuProfiler.start();
+      res.json(result);
+    } catch (err: any) {
+      console.error('[Profiler] Failed to start:', err);
+      res.status(500).json({ error: err?.message || 'Failed to start profiler' });
+    }
+  });
 
-    res.type('text/plain; version=0.0.4').send(sliText);
-  } catch (err) {
-    console.error('[Metrics] Error generating metrics:', err);
-    res.status(500).send('# Error collecting metrics\n');
-  }
-});
+  app.post('/api/debug/profile/stop', requireProfilerAccess, async (req, res) => {
+    try {
+      const rawFilename = req.body?.filename;
+      if (rawFilename !== undefined && typeof rawFilename !== 'string') {
+        return res.status(400).json({ error: 'Invalid filename' });
+      }
+      const result = await cpuProfiler.stop(rawFilename || 'load-test.cpuprofile');
+      res.json(result);
+    } catch (err: any) {
+      console.error('[Profiler] Failed to stop:', err);
+      const status = err?.message?.includes('Invalid') ? 400 : 500;
+      res.status(status).json({ error: err?.message || 'Failed to stop profiler' });
+    }
+  });
 
-// Handle malformed JSON request bodies without exposing stack traces
-app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-  if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
-    return res.status(400).json({ error: 'Invalid JSON request body' });
-  }
-  next(err);
-});
+  app.get('/api/debug/profile/status', requireProfilerAccess, (req, res) => {
+    res.json(cpuProfiler.getStatus());
+  });
+
+  // POST /api/register
+  app.post('/api/register', async (req, res) => {
+    try {
+      const { username, password, displayName } = req.body || {};
+      if (
+        typeof username !== 'string' ||
+        typeof password !== 'string' ||
+        !username ||
+        !password ||
+        (displayName !== undefined && typeof displayName !== 'string')
+      ) {
+        return res.status(400).json({ success: false, error: 'Valid username and password strings are required' });
+      }
+      const result = await store.register(username, password, displayName);
+      if (!result.success) {
+        return res.status(result.statusCode || 400).json({ success: false, error: result.error });
+      }
+      res.json({ success: true, token: result.token, user: result.user });
+    } catch (err) {
+      console.error('[API] Register error:', err);
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+  });
+
+  // POST /api/login
+  app.post('/api/login', async (req, res) => {
+    try {
+      const { username, password } = req.body || {};
+      if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+        return res.status(400).json({ success: false, error: 'Valid username and password strings are required' });
+      }
+      const result = await store.login(username, password);
+      if (!result.success) {
+        return res.status(result.statusCode || 401).json({ success: false, error: result.error });
+      }
+      res.json({ success: true, token: result.token, user: result.user });
+    } catch (err) {
+      console.error('[API] Login error:', err);
+      res.status(500).json({ success: false, error: 'Internal server error' });
+    }
+  });
+
+  // POST /api/logout
+  app.post('/api/logout', (req, res) => {
+    const token = (req.headers.authorization || '').replace('Bearer ', '');
+    if (token) store.logout(token);
+    res.json({ success: true });
+  });
+
+  // GET /api/me — current authenticated user
+  app.get('/api/me', (req, res) => {
+    const token = (req.headers.authorization || '').replace('Bearer ', '');
+    const user = store.getUserByToken(token);
+    if (!user) return res.status(401).json({ error: 'Not authenticated' });
+    res.json({ user });
+  });
+
+  // GET /api/profile/:id
+  app.get('/api/profile/:id', (req, res) => {
+    const profile = store.getProfile(req.params.id);
+    if (!profile) return res.status(404).json({ error: 'User not found' });
+    res.json(profile);
+  });
+
+  // GET /api/leaderboard
+  app.get('/api/leaderboard', (req, res) => {
+    const players = store.getLeaderboard(25);
+    res.json({ players });
+  });
+
+  // POST /api/metrics/attempt-start
+  app.post('/api/metrics/attempt-start', async (req, res) => {
+    try {
+      const body = parseMetricBody(req);
+      const { attemptId, action } = body;
+      if (!attemptId || typeof attemptId !== 'string') {
+        return res.status(400).json({ error: 'Missing or invalid attemptId' });
+      }
+      await attemptTracker.startAttempt(attemptId, String(action || 'unknown'));
+      res.sendStatus(204);
+    } catch (err) {
+      console.error('[SLI-1] Error starting attempt:', err);
+      res.sendStatus(500);
+    }
+  });
+
+  // POST /api/metrics/attempt-finish
+  app.post('/api/metrics/attempt-finish', async (req, res) => {
+    try {
+      const body = parseMetricBody(req);
+      const { attemptId, outcome } = body;
+      if (!attemptId || typeof attemptId !== 'string') {
+        return res.status(400).json({ error: 'Missing or invalid attemptId' });
+      }
+      if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'excluded') {
+        return res.status(400).json({ error: 'Invalid outcome' });
+      }
+      await attemptTracker.finishAttempt(attemptId, outcome);
+      res.sendStatus(204);
+    } catch (err) {
+      console.error('[SLI-1] Error finishing attempt:', err);
+      res.sendStatus(500);
+    }
+  });
+
+  // POST /api/metrics/join-duration
+  app.post('/api/metrics/join-duration', (req, res) => {
+    const body = parseMetricBody(req);
+    const durationMs = Number(body.durationMs);
+    if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
+      return res.status(400).json({ error: 'Invalid durationMs' });
+    }
+    sliMetrics.recordJoinDuration(durationMs);
+    res.sendStatus(204);
+  });
+
+  // POST /api/metrics/move-duration
+  app.post('/api/metrics/move-duration', (req, res) => {
+    const body = parseMetricBody(req);
+    const durationMs = Number(body.durationMs);
+    if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
+      return res.status(400).json({ error: 'Invalid durationMs' });
+    }
+    sliMetrics.recordMoveDuration(durationMs);
+    res.sendStatus(204);
+  });
+
+  // POST /api/metrics/page-duration
+  app.post('/api/metrics/page-duration', (req, res) => {
+    const body = parseMetricBody(req);
+    const durationMs = Number(body.durationMs);
+    if (!isFinite(durationMs) || durationMs < 0 || durationMs > 60000) {
+      return res.status(400).json({ error: 'Invalid durationMs' });
+    }
+    sliMetrics.recordPageDuration(durationMs);
+    res.sendStatus(204);
+  });
+
+  // POST /api/metrics/join
+  app.post('/api/metrics/join', (req, res) => {
+    const outcomes = req.body?.outcomes;
+    if (!Array.isArray(outcomes) || outcomes.length === 0 || outcomes.length > MAX_JOIN_BATCH) {
+      return res.status(400).json({ error: 'Invalid outcomes' });
+    }
+    for (const outcome of outcomes) {
+      if (outcome !== 'success' && outcome !== 'failure') {
+        return res.status(400).json({ error: 'Invalid outcome' });
+      }
+    }
+
+    attemptTracker.recordBatchOutcomes(outcomes);
+    res.sendStatus(204);
+  });
+
+  // POST /api/metrics/client-events
+  app.post('/api/metrics/client-events', (req, res) => {
+    const body = parseMetricBody(req);
+    if (Array.isArray(body?.events)) {
+      for (const ev of body.events) {
+        customMetrics.recordClientEvent(ev);
+      }
+    } else if (body && body.type) {
+      customMetrics.recordClientEvent(body);
+    }
+    res.sendStatus(204);
+  });
+
+  // GET /metrics (Prometheus text format)
+  app.get('/metrics', async (req, res) => {
+    try {
+      customMetrics.setActiveRooms(roomManager.getRoomStatusCounts());
+      let totalBuffered = 0;
+      wss.clients.forEach((c) => {
+        totalBuffered += (c as any).bufferedAmount || 0;
+      });
+      customMetrics.setWsBufferedAmount(totalBuffered);
+
+      const customText = await customMetrics.toPrometheusText();
+      const { attempts, success } = attemptTracker.counters;
+      const sliText = [
+        '# HELP blokus_app_actions_total Key user actions across the app (Host/Join, login, menus).',
+        '# TYPE blokus_app_actions_total counter',
+        `blokus_app_actions_total ${attempts}`,
+        '# HELP blokus_app_actions_success_total Successful key user actions.',
+        '# TYPE blokus_app_actions_success_total counter',
+        `blokus_app_actions_success_total ${success}`,
+        '# HELP blokus_join_attempts_total Alias for compatibility with join queries.',
+        '# TYPE blokus_join_attempts_total counter',
+        `blokus_join_attempts_total ${attempts}`,
+        '# HELP blokus_join_success_total Alias for compatibility with join queries.',
+        '# TYPE blokus_join_success_total counter',
+        `blokus_join_success_total ${success}`,
+        '',
+        sliMetrics.toPrometheusText(),
+        '',
+        customText,
+        ''
+      ].join('\n');
+
+      res.type('text/plain; version=0.0.4').send(sliText);
+    } catch (err) {
+      console.error('[Metrics] Error generating metrics:', err);
+      res.status(500).send('# Error collecting metrics\n');
+    }
+  });
+
+  // Handle malformed JSON request bodies without exposing stack traces
+  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      return res.status(400).json({ error: 'Invalid JSON request body' });
+    }
+    next(err);
+  });
 
 // ─── Cross-Node Room Relay & Shared Dispatch Helpers ─────────
 
@@ -505,7 +513,7 @@ function processJoinRoomOnOwner(
 ): JoinOwnerResult {
   if (!room.onGameEnd) {
     room.onGameEnd = (roomId, results) => {
-      userStore.recordGame(roomId, results);
+      store.recordGame(roomId, results);
     };
   }
 
@@ -795,12 +803,12 @@ function dispatchRoomAction(
   }
 }
 
-redisCluster.onMessage((envelope: ClusterEnvelope) => {
+cluster.onMessage((envelope: ClusterEnvelope) => {
   switch (envelope.kind) {
     case 'REMOTE_JOIN_REQ': {
       const room = roomManager.getRoom(envelope.roomId);
       if (!room) {
-        redisCluster.publishToNode(envelope.replyNodeId, {
+        cluster.publishToNode(envelope.replyNodeId, {
           kind: 'REMOTE_JOIN_RES',
           requestId: envelope.requestId,
           connId: envelope.connId,
@@ -813,10 +821,10 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
 
       let joinUserId = envelope.userId;
       if (!joinUserId && typeof envelope.msg.authToken === 'string' && envelope.msg.authToken) {
-        joinUserId = userStore.getUserIdByToken(envelope.msg.authToken) || undefined;
+        joinUserId = store.getUserIdByToken(envelope.msg.authToken) || undefined;
       }
 
-      const remoteSocket = redisCluster.createRemoteSocket(
+      const remoteSocket = cluster.createRemoteSocket(
         envelope.replyNodeId,
         envelope.connId,
         (closedConnId) => {
@@ -827,7 +835,7 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
       const result = processJoinRoomOnOwner(room, envelope.msg, remoteSocket, rateState, joinUserId);
 
       if (!result.ok) {
-        redisCluster.publishToNode(envelope.replyNodeId, {
+        cluster.publishToNode(envelope.replyNodeId, {
           kind: 'REMOTE_JOIN_RES',
           requestId: envelope.requestId,
           connId: envelope.connId,
@@ -839,10 +847,10 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
       }
 
       remoteRateStates.set(envelope.connId, rateState);
-      redisCluster.publishToNode(envelope.replyNodeId, {
+      cluster.publishToNode(envelope.replyNodeId, {
         kind: 'REMOTE_JOIN_RES',
         requestId: envelope.requestId,
-        ownerNodeId: redisCluster.selfId,
+        ownerNodeId: cluster.selfId,
         connId: envelope.connId,
         ok: true,
         roomId: room.roomId,
@@ -869,7 +877,7 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
       if (!localConn || localConn.ws.readyState !== WebSocket.OPEN || !pending) {
         // Client closed or request timed out before join completed — clean up slot on the owner node
         if (envelope.ok && envelope.playerId && ownerNodeId) {
-          redisCluster.publishToNode(ownerNodeId, {
+          cluster.publishToNode(ownerNodeId, {
             kind: 'REMOTE_LEAVE',
             connId: envelope.connId,
             roomId: envelope.roomId,
@@ -1009,7 +1017,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
   const leavePreviousRoom = (excludeRoomId?: string) => {
     if (remoteBinding && remoteBinding.roomId !== excludeRoomId) {
-      redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+      cluster.publishToNode(remoteBinding.ownerNodeId, {
         kind: 'REMOTE_LEAVE',
         connId,
         roomId: remoteBinding.roomId,
@@ -1099,7 +1107,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           // Resolve authenticated user from optional authToken
           let userId: string | undefined;
           if (typeof msg.authToken === 'string' && msg.authToken) {
-            userId = userStore.getUserIdByToken(msg.authToken) || undefined;
+            userId = store.getUserIdByToken(msg.authToken) || undefined;
           }
 
           const safePlayerName = typeof msg.playerName === 'string' ? msg.playerName : 'Player';
@@ -1110,7 +1118,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
           // Wire up game-end callback for stat recording
           room.onGameEnd = (roomId, results) => {
-            userStore.recordGame(roomId, results);
+            store.recordGame(roomId, results);
           };
 
           localConn.setLocalRoom(room.roomId, player.id);
@@ -1138,15 +1146,15 @@ wss.on('connection', (ws: WebSocket, req) => {
           // Resolve authenticated user from optional authToken
           let joinUserId: string | undefined;
           if (typeof msg.authToken === 'string' && msg.authToken) {
-            joinUserId = userStore.getUserIdByToken(msg.authToken) || undefined;
+            joinUserId = store.getUserIdByToken(msg.authToken) || undefined;
           }
 
           if (!room) {
-            if (redisCluster.isReady()) {
-              const ownerNodeId = await redisCluster.getRoomOwner(normalizedRoomCode);
+            if (cluster.isReady()) {
+              const ownerNodeId = await cluster.getRoomOwner(normalizedRoomCode);
               if (ws.readyState !== WebSocket.OPEN) return;
 
-              if (ownerNodeId && ownerNodeId !== redisCluster.selfId) {
+              if (ownerNodeId && ownerNodeId !== cluster.selfId) {
                 if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
                   send({ type: 'ERROR', message: 'Action too fast — please wait' });
                   return;
@@ -1162,10 +1170,10 @@ wss.on('connection', (ws: WebSocket, req) => {
                 if (timer.unref) timer.unref();
 
                 pendingRemoteJoins.set(requestId, { connId, ownerNodeId, timer });
-                redisCluster.publishToNode(ownerNodeId, {
+                cluster.publishToNode(ownerNodeId, {
                   kind: 'REMOTE_JOIN_REQ',
                   requestId,
-                  replyNodeId: redisCluster.selfId,
+                  replyNodeId: cluster.selfId,
                   connId,
                   roomId: normalizedRoomCode,
                   msg: { ...msg, roomId: normalizedRoomCode },
@@ -1197,7 +1205,7 @@ wss.on('connection', (ws: WebSocket, req) => {
 
         case 'LEAVE_ROOM': {
           if (remoteBinding && typeof msg.roomId === 'string' && msg.roomId.trim().toUpperCase() === remoteBinding.roomId) {
-            redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+            cluster.publishToNode(remoteBinding.ownerNodeId, {
               kind: 'REMOTE_LEAVE',
               connId,
               roomId: remoteBinding.roomId,
@@ -1230,7 +1238,7 @@ wss.on('connection', (ws: WebSocket, req) => {
           if (remoteBinding) {
             const targetRoomId = typeof msg.roomId === 'string' ? msg.roomId.trim().toUpperCase() : '';
             if (targetRoomId && targetRoomId === remoteBinding.roomId) {
-              redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+              cluster.publishToNode(remoteBinding.ownerNodeId, {
                 kind: 'REMOTE_CLIENT_MSG',
                 connId,
                 roomId: remoteBinding.roomId,
@@ -1282,7 +1290,7 @@ wss.on('connection', (ws: WebSocket, req) => {
       return;
     }
     if (remoteBinding) {
-      redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+      cluster.publishToNode(remoteBinding.ownerNodeId, {
         kind: 'REMOTE_DISCONNECT',
         connId,
         roomId: remoteBinding.roomId,
@@ -1322,7 +1330,7 @@ const heartbeatInterval = setInterval(() => {
 
 // Detect crashed room-owning nodes for sockets proxied from this instance
 const ownerLivenessInterval = setInterval(async () => {
-  if (!redisCluster.isReady()) return;
+  if (!cluster.isReady()) return;
 
   const ownerCache = new Map<string, boolean>();
   for (const localConn of localSockets.values()) {
@@ -1331,7 +1339,7 @@ const ownerLivenessInterval = setInterval(async () => {
 
     let alive = ownerCache.get(binding.ownerNodeId);
     if (alive === undefined) {
-      alive = await redisCluster.isNodeAlive(binding.ownerNodeId);
+      alive = await cluster.isNodeAlive(binding.ownerNodeId);
       ownerCache.set(binding.ownerNodeId, alive);
     }
 
@@ -1353,32 +1361,90 @@ wss.on('close', () => {
   clearInterval(ownerLivenessInterval);
 });
 
-let shuttingDown = false;
-async function gracefulShutdown(signal: string) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+async function start(port: number = Number(process.env.PORT) || 3001, host: string = '0.0.0.0'): Promise<{ port: number }> {
+  await cluster.start();
+  return new Promise((resolve) => {
+    server.listen(port, host, () => {
+      const addr = server.address() as AddressInfo | null;
+      const boundPort = addr?.port ?? port;
+      resolve({ port: boundPort });
+    });
+  });
+}
+
+let stopping = false;
+async function stop(): Promise<void> {
+  if (stopping) return;
+  stopping = true;
 
   clearInterval(heartbeatInterval);
   clearInterval(ownerLivenessInterval);
+  for (const pending of pendingRemoteJoins.values()) {
+    clearTimeout(pending.timer);
+  }
+  pendingRemoteJoins.clear();
+  remoteRateStates.clear();
+
   attemptTracker.destroy();
   roomManager.shutdown();
-  await redisCluster.shutdown();
+  await cluster.shutdown();
 
-  wss.close();
-  server.close(() => {
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(0), 2000).unref();
+  for (const clientWs of wss.clients) {
+    try {
+      clientWs.terminate();
+    } catch {
+      // Ignore already-closed sockets
+    }
+  }
+  await new Promise<void>((resolve) => wss.close(() => resolve()));
+  if (server.listening) {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+  if (ownsStore) {
+    store.close();
+  }
 }
 
-process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
-process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+return {
+  app,
+  server,
+  wss,
+  roomManager,
+  userStore: store,
+  attemptTracker,
+  cluster,
+  start,
+  stop,
+};
+}
 
-const PORT = Number(process.env.PORT) || 3001;
-await redisCluster.start();
-// Listen on 0.0.0.0 so devices on local Wi-Fi can connect
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🎮 Blokus Game Server running on port ${PORT} (0.0.0.0)`);
-  console.log(`🔌 WebSocket Endpoint: ws://0.0.0.0:${PORT}/ws`);
-});
+function isMainEntrypoint(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainEntrypoint()) {
+  const blokusServer = createBlokusServer();
+  const PORT = Number(process.env.PORT) || 3001;
+  const { port } = await blokusServer.start(PORT, '0.0.0.0');
+  console.log(`🎮 Blokus Game Server running on port ${port} (0.0.0.0)`);
+  console.log(`🔌 WebSocket Endpoint: ws://0.0.0.0:${port}/ws`);
+
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+    const forceExitTimer = setTimeout(() => process.exit(0), 2000);
+    if (forceExitTimer.unref) forceExitTimer.unref();
+    await blokusServer.stop();
+    process.exit(0);
+  };
+
+  process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+}

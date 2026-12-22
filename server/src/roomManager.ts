@@ -12,12 +12,20 @@ const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const IDLE_WAITING_TTL_MS = 30 * 60 * 1000;  // 30 minutes
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;  // 24 hours
 
+export interface RoomRegistry {
+  claimRoom(roomId: string, ttlMs?: number): Promise<boolean>;
+  refreshRoom(roomId: string, ttlMs?: number): void;
+  releaseRoom(roomId: string): void;
+}
+
 export class RoomManager {
   private rooms: Map<string, GameRoom> = new Map();
   private playerSessions: Map<string, PlayerSession> = new Map();
   private readonly cleanupTimer: NodeJS.Timeout;
+  private readonly registry: RoomRegistry;
 
-  constructor() {
+  constructor(registry: RoomRegistry = redisCluster) {
+    this.registry = registry;
     // Periodic room and session cleanup check every 60 seconds
     this.cleanupTimer = setInterval(() => this.cleanupInactiveRooms(), 60000);
     if (this.cleanupTimer.unref) this.cleanupTimer.unref();
@@ -30,7 +38,7 @@ export class RoomManager {
     }
 
     const room = this.registerLocalRoom(roomId);
-    redisCluster.refreshRoom(roomId);
+    this.registry.refreshRoom(roomId);
     return room;
   }
 
@@ -38,7 +46,7 @@ export class RoomManager {
     for (let attempt = 0; attempt < 10; attempt++) {
       const roomId = this.generateRoomCode();
       if (this.rooms.has(roomId)) continue;
-      const claimed = await redisCluster.claimRoom(roomId);
+      const claimed = await this.registry.claimRoom(roomId);
       if (claimed) {
         return this.registerLocalRoom(roomId);
       }
@@ -88,8 +96,8 @@ export class RoomManager {
     if (room) {
       room.destroy();
       this.rooms.delete(roomId);
+      this.registry.releaseRoom(roomId);
     }
-    redisCluster.releaseRoom(roomId);
     for (const [token, session] of this.playerSessions.entries()) {
       if (session.roomId === roomId) {
         this.playerSessions.delete(token);

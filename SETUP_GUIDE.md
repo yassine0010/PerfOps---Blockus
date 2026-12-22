@@ -20,10 +20,9 @@ Step-by-step production setup on an **Ubuntu / Debian Linux VM**, organized into
 2. Deploy the repository to `/var/www/blokus` (or your target directory) and install dependencies:
    ```bash
    cd /var/www/blokus
-   npm --prefix server install
+   npm --prefix server ci
    npm --prefix client ci
    ```
-   *(Run `npm --prefix server install` after pulling `ioredis` updates, or `npm --prefix server ci` once `server/package-lock.json` is regenerated.)*
 3. Build the production React SPA (`client/dist`) and verify TypeScript compilation on the server:
    ```bash
    npm run build

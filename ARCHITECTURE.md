@@ -133,5 +133,5 @@ Used for live game sessions with bidirectional real-time messaging:
   - TypeScript compiler (`tsc`) guarantees type correctness across both layers.
   - Vite bundles optimized static HTML/CSS/JS artifacts into `client/dist`.
 - **Testing & Observability:**
-  - `npm test` runs Node's built-in test suite (`tests/`) covering the shared rules engine and SLI metrics.
+  - `npm test` runs Node's built-in test suite (`tests/` and `tests/server/`) covering the shared rules engine, SLI/custom metrics, `GameRoom`, `RoomManager`, `UserStore`, and HTTP/WS/cross-node integration; `npm run test:types` verifies server TypeScript types.
   - Prometheus-ready `/metrics` endpoint on the server exposes SLI-1..6, Node.js runtime, socket, room, and rejection metrics for monitoring setups (`Observability/` & `Dashboards/`).

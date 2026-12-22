@@ -92,12 +92,18 @@ export class GameRoom {
   };
   public sharedColorControllerIndex: number = 0;
 
+  private readonly reconnectGraceMs: number;
+
   public getColorControllerId(color: PlayerColor): string {
     return this.colorStates[color]?.controllerPlayerId || '';
   }
 
-  constructor(roomId: string) {
+  constructor(roomId: string, options?: { reconnectGraceMs?: number; turnDurationSeconds?: number }) {
     this.roomId = roomId;
+    this.reconnectGraceMs = options?.reconnectGraceMs ?? RECONNECT_GRACE_MS;
+    if (typeof options?.turnDurationSeconds === 'number' && options.turnDurationSeconds > 0) {
+      this.turnDurationSeconds = options.turnDurationSeconds;
+    }
   }
 
   public getPlayerCount(): number {
@@ -422,12 +428,12 @@ export class GameRoom {
           this.transferHost();
         }
       } else {
-        // Unexpected disconnect in lobby: keep player slot for reconnection up to RECONNECT_GRACE_MS
+        // Unexpected disconnect in lobby: keep player slot for reconnection up to reconnectGraceMs
         player.isConnected = false;
         player.ws = null;
         player.disconnectedAt = Date.now();
-        player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS;
-        this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
+        player.reconnectDeadline = Date.now() + this.reconnectGraceMs;
+        this.scheduleDisconnectTimeout(player, this.reconnectGraceMs);
         this.broadcast({
           type: 'PLAYER_DISCONNECTED',
           playerId: player.id,
@@ -525,8 +531,8 @@ export class GameRoom {
 
         // SLI-5: Connection Stability — count unexpected in-game disconnect
         sliMetrics.recordUnexpectedDisconnect();
-        player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS; // 3 minutes grace period by default
-        this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
+        player.reconnectDeadline = Date.now() + this.reconnectGraceMs; // 3 minutes grace period by default
+        this.scheduleDisconnectTimeout(player, this.reconnectGraceMs);
 
         this.broadcast({
           type: 'PLAYER_DISCONNECTED',

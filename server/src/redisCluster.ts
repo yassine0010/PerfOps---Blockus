@@ -23,6 +23,27 @@ const RELEASE_ROOM_LUA = `
 
 export type ClusterMessageHandler = (envelope: ClusterEnvelope) => void;
 
+export interface ClusterCoordinator {
+  readonly selfId: string;
+  isEnabled(): boolean;
+  isReady(): boolean;
+  onMessage(handler: ClusterMessageHandler): void;
+  start(): Promise<void>;
+  claimRoom(roomId: string, ttlMs?: number): Promise<boolean>;
+  refreshRoom(roomId: string, ttlMs?: number): void;
+  releaseRoom(roomId: string): void;
+  getRoomOwner(roomId: string): Promise<string | null>;
+  isNodeAlive(nodeId: string): Promise<boolean>;
+  publishToNode(targetNodeId: string, envelope: ClusterEnvelope): void;
+  createRemoteSocket(
+    remoteNodeId: string,
+    connId: string,
+    onClosed?: (connId: string) => void
+  ): RemoteRoomSocket;
+  createAttemptStore(): AttemptStore;
+  shutdown(): Promise<void>;
+}
+
 function inboxChannel(nodeId: string): string {
   return `blokus:node:${nodeId}:inbox`;
 }
@@ -43,7 +64,7 @@ function timedOutKey(attemptId: string): string {
   return `blokus:sli1:timedout:${attemptId}`;
 }
 
-class RedisClusterCoordinator {
+export class RedisClusterCoordinator implements ClusterCoordinator {
   public readonly selfId: string;
   private readonly redisUrl: string | null;
   private pub: Redis | null = null;

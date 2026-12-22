@@ -106,14 +106,20 @@ PerfOps - Blockus/
 │   ├── types.ts                     # RoomState, Move, ClientMessage, ServerMessage contracts
 │   └── validator.ts                 # isValidPlacement, findFirstLegalMove, findBotLegalMove
 │
-├── tests/                           # Automated unit tests (`node --test`)
+├── tests/                           # Automated unit & integration tests (`node --test`)
 │   ├── shared.test.ts               # Rules engine, pieces, transforms, sanitizer & solver tests
 │   ├── sliMetrics.test.ts           # SLI cumulative histograms & counters tests
 │   ├── sliAttemptTracker.test.ts    # SLI-1 local & cross-instance GETDEL tracker tests
 │   ├── remoteRoomSocket.test.ts     # RemoteRoomSocket relay & close semantics tests
 │   ├── profiler.test.ts             # V8 CPU profiler status, validation & capture tests
 │   ├── joinMetrics.test.ts          # Client SLI beacons & localStorage offline queue tests
-│   └── apiConfig.test.ts            # Same-origin / WS URL resolution & overrides tests
+│   ├── apiConfig.test.ts            # Same-origin / WS URL resolution & overrides tests
+│   └── server/                      # Server unit & HTTP/WS/cross-node integration suites
+│       ├── gameRoom.test.ts         # 2P/3P/4P rules, timers, grace, bonuses & kicks
+│       ├── roomManager.test.ts      # Room codes, 24h session TTL & inactivity sweeps
+│       ├── userStore.test.ts        # SQLite auth, SHA-256 upgrade, history & leaderboard
+│       ├── customMetrics.test.ts    # Bounded label allowlists & gauge exposition
+│       └── server.integration.test.ts # REST, WS, rate limits & 2-node relay integration
 │
 └── load-test/                       # k6 Load Testing Suite
     ├── k6/
@@ -211,7 +217,10 @@ npm run dev:client   # Vite dev server on 0.0.0.0:3000
 # Production client build, server start & automated tests
 npm run build        # builds client/dist via tsc && vite build
 npm run start        # NODE_ENV=production tsx server/src/server.ts
-npm test             # runs unit tests via Node built-in test runner (`tests/*.test.ts`)
+npm test             # runs all unit & integration tests (`tests/*.test.ts` + `tests/server/*.test.ts`)
+npm run test:unit    # runs zero-dependency core/client tests (`tests/*.test.ts`)
+npm run test:server  # runs server unit & integration tests (`tests/server/*.test.ts`)
+npm run test:types   # runs TypeScript typechecking (`tsc -p server/tsconfig.json --noEmit`)
 
 # k6 load testing & V8 CPU profiling
 npm run build:k6
