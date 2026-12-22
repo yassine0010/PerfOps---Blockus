@@ -4,7 +4,6 @@
 
 import crypto from 'crypto';
 import { Redis } from 'ioredis';
-import { customMetrics } from './customMetrics.ts';
 import type { AttemptStore } from './sliAttemptTracker.ts';
 import { RemoteRoomSocket, type ClusterEnvelope } from './remoteRoomSocket.ts';
 
@@ -75,7 +74,6 @@ class RedisClusterCoordinator {
 
   public async start(): Promise<void> {
     if (!this.redisUrl) {
-      customMetrics.setRedisConnected(false);
       console.log('[Cluster] REDIS_URL not set — running in single-instance local mode');
       return;
     }
@@ -90,18 +88,12 @@ class RedisClusterCoordinator {
     this.pub = pub;
     this.sub = sub;
 
-    const syncMetric = () => {
-      customMetrics.setRedisConnected(this.pubReady && this.subReady);
-    };
-
     pub.on('ready', () => {
       this.pubReady = true;
-      syncMetric();
       void this.refreshHeartbeat();
     });
     pub.on('close', () => {
       this.pubReady = false;
-      syncMetric();
     });
     pub.on('error', (err) => {
       console.error('[Redis pub error]', err?.message || err);
@@ -109,11 +101,9 @@ class RedisClusterCoordinator {
 
     sub.on('ready', () => {
       this.subReady = true;
-      syncMetric();
     });
     sub.on('close', () => {
       this.subReady = false;
-      syncMetric();
     });
     sub.on('error', (err) => {
       console.error('[Redis sub error]', err?.message || err);
@@ -123,8 +113,6 @@ class RedisClusterCoordinator {
       try {
         const envelope = JSON.parse(raw) as ClusterEnvelope;
         if (!envelope || typeof envelope.kind !== 'string') return;
-        const latencyMs = typeof envelope.sentAt === 'number' ? Math.max(0, Date.now() - envelope.sentAt) : undefined;
-        customMetrics.recordRedisRelay('inbound', envelope.kind, latencyMs);
         this.messageHandler?.(envelope);
       } catch (err) {
         console.error('[Cluster] Failed to parse Pub/Sub message:', err);
@@ -228,7 +216,6 @@ class RedisClusterCoordinator {
 
   public publishToNode(targetNodeId: string, envelope: ClusterEnvelope): void {
     if (!this.pub || !this.pubReady) return;
-    customMetrics.recordRedisRelay('outbound', envelope.kind);
     this.pub.publish(inboxChannel(targetNodeId), JSON.stringify(envelope)).catch((err) => {
       console.error(`[Cluster] Publish to ${targetNodeId} (${envelope.kind}) failed:`, err);
     });
@@ -295,7 +282,6 @@ class RedisClusterCoordinator {
     this.ownedRooms.clear();
     this.pubReady = false;
     this.subReady = false;
-    customMetrics.setRedisConnected(false);
 
     await Promise.allSettled([
       this.sub?.quit(),

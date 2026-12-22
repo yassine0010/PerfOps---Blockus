@@ -807,7 +807,6 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
           ok: false,
           roomId: envelope.roomId,
           errorMessage: { type: 'ERROR', message: `Room "${envelope.roomId}" not found.`, code: 'ROOM_NOT_FOUND' },
-          sentAt: Date.now(),
         });
         return;
       }
@@ -835,7 +834,6 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
           ok: false,
           roomId: room.roomId,
           errorMessage: result.errorMessage,
-          sentAt: Date.now(),
         });
         return;
       }
@@ -851,7 +849,6 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
         playerId: result.playerId,
         playerToken: result.playerToken,
         stateMessage: result.stateMessage,
-        sentAt: Date.now(),
       });
 
       if (!result.isReconnect) {
@@ -877,7 +874,6 @@ redisCluster.onMessage((envelope: ClusterEnvelope) => {
             connId: envelope.connId,
             roomId: envelope.roomId,
             playerId: envelope.playerId,
-            sentAt: Date.now(),
           });
         }
         return;
@@ -1018,7 +1014,6 @@ wss.on('connection', (ws: WebSocket, req) => {
         connId,
         roomId: remoteBinding.roomId,
         playerId: remoteBinding.playerId,
-        sentAt: Date.now(),
       });
       remoteBinding = null;
       currentRoomId = null;
@@ -1175,7 +1170,6 @@ wss.on('connection', (ws: WebSocket, req) => {
                   roomId: normalizedRoomCode,
                   msg: { ...msg, roomId: normalizedRoomCode },
                   userId: joinUserId,
-                  sentAt: Date.now(),
                 });
                 return;
               }
@@ -1208,7 +1202,6 @@ wss.on('connection', (ws: WebSocket, req) => {
               connId,
               roomId: remoteBinding.roomId,
               playerId: remoteBinding.playerId,
-              sentAt: Date.now(),
             });
             localConn.clearBinding();
             armIdleTimeout();
@@ -1243,7 +1236,6 @@ wss.on('connection', (ws: WebSocket, req) => {
                 roomId: remoteBinding.roomId,
                 playerId: remoteBinding.playerId,
                 msg,
-                sentAt: Date.now(),
               });
             }
             break;
@@ -1295,7 +1287,6 @@ wss.on('connection', (ws: WebSocket, req) => {
         connId,
         roomId: remoteBinding.roomId,
         playerId: remoteBinding.playerId,
-        sentAt: Date.now(),
       });
       remoteBinding = null;
       currentRoomId = null;

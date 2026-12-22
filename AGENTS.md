@@ -93,7 +93,7 @@ PerfOps - Blockus/
 │   │   ├── sliAttemptTracker.ts     # SLI-1 15s watchdog + Redis GETDEL cross-node claiming
 │   │   ├── userStore.ts             # SQLite store (scrypt auth, 30d tokens, stats, history)
 │   │   ├── sliMetrics.ts            # In-memory O(1) histograms & counters for SLIs 2-6
-│   │   ├── customMetrics.ts         # prom-client Node runtime + WS + engine + Redis metrics
+│   │   ├── customMetrics.ts         # prom-client Node runtime + WS + engine + client metrics
 │   │   └── profiler.ts              # On-demand node:inspector V8 CPU profiler
 │   ├── data/                        # Local SQLite database (blokus.db, WAL/SHM files)
 │   ├── dist/                        # Compiled TypeScript output (`npm --prefix server run build`)
@@ -189,7 +189,7 @@ The game uses a **20×20 grid** with **4 colors** (`BLUE`, `YELLOW`, `RED`, `GRE
 | **SLI-5 Connection Stability** | `>= 99.0%` | `blokus_players_entered_match_total`, `blokus_unexpected_disconnects_total` | Server (`gameRoom.ts` -> `sliMetrics.ts`) |
 | **SLI-6 Pages Speed** | `>= 95.0%` `< 1s` | `blokus_page_response_ms` (histogram) | Client (`joinMetrics.startAction()`) & k6 |
 
-Non-SLI diagnostics (Node.js runtime metrics, `blokus_active_ws_connections`, `blokus_ws_disconnects_total{code}`, `blokus_ws_buffered_amount_bytes`, `blokus_messages_received_total`, `blokus_active_rooms{status}`, `blokus_moves_rejected_by_reason_total{reason}`, `blokus_redis_*`, and `blokus_client_*` counters) are intentionally separated in [`server/src/customMetrics.ts`](server/src/customMetrics.ts).
+Non-SLI diagnostics (Node.js runtime metrics, `blokus_active_ws_connections`, `blokus_ws_disconnects_total{code}`, `blokus_ws_buffered_amount_bytes`, `blokus_messages_received_total`, `blokus_active_rooms{status}`, `blokus_moves_rejected_by_reason_total{reason}`, and `blokus_client_*` counters) are intentionally separated in [`server/src/customMetrics.ts`](server/src/customMetrics.ts).
 
 ### Alerting & Runbooks:
 - **Alertmanager (`127.0.0.1:9093`):** Configured in [`Observability/alertmanager/alertmanager.yml`](Observability/alertmanager/alertmanager.yml) using file-mounted secrets in `Observability/secrets/` (gitignored; provisioned on the VM per [`SETUP_GUIDE.md`](SETUP_GUIDE.md) Section 2.6). Routes `Watchdog` to Healthchecks, `severity="page"` to PagerDuty + Slack (`#blokus-alerts` via `slack-ops`), `severity="security"` to Slack (`#blokus-security` via `slack-security`), and `severity="warning"` (with `cadence="daily"` at 24h repeat) to Slack (`#blokus-alerts` via `slack-ops`).

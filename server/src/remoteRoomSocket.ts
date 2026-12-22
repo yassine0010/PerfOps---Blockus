@@ -13,7 +13,6 @@ export type ClusterEnvelope =
       roomId: string;
       msg: Extract<ClientMessage, { type: 'JOIN_ROOM' }>;
       userId?: string;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_JOIN_RES';
@@ -26,7 +25,6 @@ export type ClusterEnvelope =
       playerToken?: string;
       stateMessage?: Extract<ServerMessage, { type: 'ROOM_JOINED' }>;
       errorMessage?: Extract<ServerMessage, { type: 'ERROR' }>;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_CLIENT_MSG';
@@ -34,27 +32,23 @@ export type ClusterEnvelope =
       roomId: string;
       playerId: string;
       msg: ClientMessage;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_DISCONNECT';
       connId: string;
       roomId: string;
       playerId: string;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_LEAVE';
       connId: string;
       roomId: string;
       playerId: string;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_SEND';
       connId: string;
       payload: string;
-      sentAt: number;
     }
   | {
       kind: 'REMOTE_CLOSE';
@@ -62,7 +56,6 @@ export type ClusterEnvelope =
       code: number;
       reason: string;
       isReplaced: boolean;
-      sentAt: number;
     };
 
 /**
@@ -97,7 +90,6 @@ export class RemoteRoomSocket implements RoomSocket {
       kind: 'REMOTE_SEND',
       connId: this.connId,
       payload: data,
-      sentAt: Date.now(),
     });
   }
 
@@ -111,7 +103,6 @@ export class RemoteRoomSocket implements RoomSocket {
       code,
       reason,
       isReplaced: Boolean(this.isReplaced),
-      sentAt: Date.now(),
     });
   }
 

@@ -82,18 +82,6 @@ The server ingests these events and exposes:
 
 ---
 
-## 4.3.4b Redis Cluster Coordination Metrics
-
-When `REDIS_URL` is configured, [`server/src/redisCluster.ts`](server/src/redisCluster.ts) reports coordination health and cross-node Pub/Sub overhead via [`server/src/customMetrics.ts`](server/src/customMetrics.ts):
-
-| Prometheus Metric | Metric Type | What it Measures | Source File |
-| :--- | :--- | :--- | :--- |
-| `blokus_redis_connected` | Gauge | `1` when both Redis command and Pub/Sub connections are ready; `0` when disconnected or disabled | `server/src/redisCluster.ts`<br>`server/src/customMetrics.ts` |
-| `blokus_redis_relay_messages_total{direction,kind}` | Counter | Cross-node Pub/Sub envelopes (`inbound`/`outbound`) broken down by envelope `kind` (`REMOTE_JOIN_REQ`, `REMOTE_SEND`, etc.) | `server/src/redisCluster.ts`<br>`server/src/customMetrics.ts` |
-| `blokus_redis_relay_latency_ms` | Histogram | Cross-node Pub/Sub message delivery latency (buckets: `0.5`–`250` ms) | `server/src/redisCluster.ts`<br>`server/src/customMetrics.ts` |
-
----
-
 ## 4.3.5 k6 Load Test Implementation (Non-Failing)
 
 In [`load-test/k6/k6-blokus-workload.ts`](load-test/k6/k6-blokus-workload.ts), custom metrics are registered as standalone k6 `Gauge` and `Counter` instances:
