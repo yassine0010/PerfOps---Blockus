@@ -1,9 +1,10 @@
-import { WebSocket } from 'ws';
 import { sliMetrics } from "./sliMetrics.js";
 import { customMetrics } from "./customMetrics.js";
 import { ALL_PIECE_IDS, PIECES } from "../../shared/pieces.js";
 import { createEmptyBoard, getPieceAbsoluteCoords, sanitizeDisplayText } from "../../shared/board.js";
 import { findBotLegalMove, findFirstLegalMove, isValidPlacement } from "../../shared/validator.js";
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
 export const RECONNECT_GRACE_MS = Math.max(1000, Number(process.env.RECONNECT_GRACE_MS) || 180_000);
 export class GameRoom {
     roomId;
@@ -41,11 +42,16 @@ export class GameRoom {
         GREEN: { color: 'GREEN', controllerPlayerId: '', remainingPieces: [...ALL_PIECE_IDS], squaresRemaining: 89, hasPassed: false }
     };
     sharedColorControllerIndex = 0;
+    reconnectGraceMs;
     getColorControllerId(color) {
         return this.colorStates[color]?.controllerPlayerId || '';
     }
-    constructor(roomId) {
+    constructor(roomId, options) {
         this.roomId = roomId;
+        this.reconnectGraceMs = options?.reconnectGraceMs ?? RECONNECT_GRACE_MS;
+        if (typeof options?.turnDurationSeconds === 'number' && options.turnDurationSeconds > 0) {
+            this.turnDurationSeconds = options.turnDurationSeconds;
+        }
     }
     getPlayerCount() {
         return this.players.size;
@@ -85,7 +91,7 @@ export class GameRoom {
                 const ws = player.ws;
                 player.ws = null;
                 try {
-                    if (ws.readyState === WebSocket.OPEN) {
+                    if (ws.readyState === WS_OPEN) {
                         ws.send(JSON.stringify({
                             type: 'ERROR',
                             message: 'Room closed due to inactivity.',
@@ -93,7 +99,7 @@ export class GameRoom {
                         }));
                         ws.close(4003, 'Room expired');
                     }
-                    else if (ws.readyState === WebSocket.CONNECTING) {
+                    else if (ws.readyState === WS_CONNECTING) {
                         ws.terminate();
                     }
                 }
@@ -359,12 +365,12 @@ export class GameRoom {
                 }
             }
             else {
-                // Unexpected disconnect in lobby: keep player slot for reconnection up to RECONNECT_GRACE_MS
+                // Unexpected disconnect in lobby: keep player slot for reconnection up to reconnectGraceMs
                 player.isConnected = false;
                 player.ws = null;
                 player.disconnectedAt = Date.now();
-                player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS;
-                this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
+                player.reconnectDeadline = Date.now() + this.reconnectGraceMs;
+                this.scheduleDisconnectTimeout(player, this.reconnectGraceMs);
                 this.broadcast({
                     type: 'PLAYER_DISCONNECTED',
                     playerId: player.id,
@@ -454,8 +460,8 @@ export class GameRoom {
                 player.disconnectedAt = Date.now();
                 // SLI-5: Connection Stability — count unexpected in-game disconnect
                 sliMetrics.recordUnexpectedDisconnect();
-                player.reconnectDeadline = Date.now() + RECONNECT_GRACE_MS; // 3 minutes grace period by default
-                this.scheduleDisconnectTimeout(player, RECONNECT_GRACE_MS);
+                player.reconnectDeadline = Date.now() + this.reconnectGraceMs; // 3 minutes grace period by default
+                this.scheduleDisconnectTimeout(player, this.reconnectGraceMs);
                 this.broadcast({
                     type: 'PLAYER_DISCONNECTED',
                     playerId: player.id,
@@ -880,10 +886,11 @@ export class GameRoom {
             if (!player.isBot) {
                 const rawReason = validation.reason?.toLowerCase() || '';
                 const reasonTag = rawReason.includes('edge') ? 'touching_edge'
-                    : rawReason.includes('corner') ? 'no_corner_contact'
-                        : rawReason.includes('bounds') ? 'out_of_bounds'
-                            : rawReason.includes('occupied') ? 'cell_occupied'
-                                : 'illegal_placement';
+                    : rawReason.includes('starting corner') ? 'starting_corner'
+                        : rawReason.includes('corner') ? 'no_corner_contact'
+                            : rawReason.includes('bounds') ? 'out_of_bounds'
+                                : rawReason.includes('occupied') ? 'cell_occupied'
+                                    : 'illegal_placement';
                 sliMetrics.recordMoveRejected();
                 customMetrics.recordMoveRejectedReason(reasonTag);
             }
@@ -1255,7 +1262,7 @@ export class GameRoom {
     broadcast(message) {
         const payload = JSON.stringify(message);
         for (const player of this.players.values()) {
-            if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+            if (player.ws && player.ws.readyState === WS_OPEN) {
                 if (player.ws.bufferedAmount > 1_000_000) {
                     console.warn(`[GameRoom] Dropping broadcast ${message.type} to ${player.id}: bufferedAmount=${player.ws.bufferedAmount}`);
                     continue;

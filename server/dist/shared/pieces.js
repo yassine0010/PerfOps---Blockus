@@ -1,7 +1,4 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.ALL_PIECE_IDS = exports.PIECES = void 0;
-exports.PIECES = {
+export const PIECES = {
     O1: {
         id: 'O1',
         name: '1-Square (Monomino)',
@@ -201,4 +198,4 @@ exports.PIECES = {
         ]
     }
 };
-exports.ALL_PIECE_IDS = Object.keys(exports.PIECES);
+export const ALL_PIECE_IDS = Object.keys(PIECES);

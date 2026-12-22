@@ -1,33 +1,23 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.PLAYER_COLORS = exports.STARTING_CORNERS = exports.BOARD_SIZE = void 0;
-exports.createEmptyBoard = createEmptyBoard;
-exports.rotateMatrix = rotateMatrix;
-exports.flipMatrix = flipMatrix;
-exports.transformShape = transformShape;
-exports.getShapeCells = getShapeCells;
-exports.getPieceAbsoluteCoords = getPieceAbsoluteCoords;
-exports.sanitizeDisplayText = sanitizeDisplayText;
-exports.BOARD_SIZE = 20;
-exports.STARTING_CORNERS = {
+export const BOARD_SIZE = 20;
+export const STARTING_CORNERS = {
     YELLOW: [0, 0], // Top-Left
     RED: [19, 0], // Top-Right
     GREEN: [19, 19], // Bottom-Right
     BLUE: [0, 19] // Bottom-Left
 };
-exports.PLAYER_COLORS = ['BLUE', 'YELLOW', 'RED', 'GREEN'];
-function createEmptyBoard() {
+export const PLAYER_COLORS = ['BLUE', 'YELLOW', 'RED', 'GREEN'];
+export function createEmptyBoard() {
     const board = [];
-    for (let y = 0; y < exports.BOARD_SIZE; y++) {
+    for (let y = 0; y < BOARD_SIZE; y++) {
         const row = [];
-        for (let x = 0; x < exports.BOARD_SIZE; x++) {
+        for (let x = 0; x < BOARD_SIZE; x++) {
             row.push(null);
         }
         board.push(row);
     }
     return board;
 }
-function rotateMatrix(matrix, rotation) {
+export function rotateMatrix(matrix, rotation) {
     const normalizedRot = ((rotation % 360) + 360) % 360;
     let result = matrix.map(row => [...row]);
     const steps = Math.floor(normalizedRot / 90) % 4;
@@ -47,17 +37,17 @@ function rotateMatrix(matrix, rotation) {
     }
     return result;
 }
-function flipMatrix(matrix, flip) {
+export function flipMatrix(matrix, flip) {
     if (!flip)
         return matrix.map(row => [...row]);
     // Horizontal flip: mirror each row
     return matrix.map(row => [...row].reverse());
 }
-function transformShape(matrix, rotation, flip) {
+export function transformShape(matrix, rotation, flip) {
     const flipped = flipMatrix(matrix, flip);
     return rotateMatrix(flipped, rotation);
 }
-function getShapeCells(matrix) {
+export function getShapeCells(matrix) {
     const cells = [];
     for (let r = 0; r < matrix.length; r++) {
         for (let c = 0; c < matrix[r].length; c++) {
@@ -87,7 +77,7 @@ function getRelativeShapeCells(baseShape, rotation, flip) {
     }
     return cached;
 }
-function getPieceAbsoluteCoords(baseShape, rotation, flip, originX, originY) {
+export function getPieceAbsoluteCoords(baseShape, rotation, flip, originX, originY) {
     const relativeCells = getRelativeShapeCells(baseShape, rotation, flip);
     const coords = new Array(relativeCells.length);
     for (let i = 0; i < relativeCells.length; i++) {
@@ -100,7 +90,7 @@ function getPieceAbsoluteCoords(baseShape, rotation, flip, originX, originY) {
  * Sanitizes user-supplied display text (player names, bot names, avatar seeds, chat messages)
  * by stripping HTML tags, trimming whitespace, enforcing max length, and falling back if empty.
  */
-function sanitizeDisplayText(raw, maxLen, fallback) {
+export function sanitizeDisplayText(raw, maxLen, fallback) {
     const str = typeof raw === 'string' ? raw : '';
     return str.trim().replace(/<[^>]*>/g, '').substring(0, Math.max(0, maxLen)).trim() || fallback;
 }

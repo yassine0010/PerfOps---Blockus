@@ -9,68 +9,7 @@ const scryptAsync = promisify(crypto.scrypt);
 const MAX_PASSWORD_LENGTH = 128;
 // ─── Database Setup ──────────────────────────────────────────
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, '..', 'data', 'blokus.db');
-// Ensure data directory exists
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-const db = new Database(DB_PATH);
-// Enable WAL mode for better concurrent read performance
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-// ─── Schema Migration ───────────────────────────────────────
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id              TEXT PRIMARY KEY,
-    username        TEXT UNIQUE NOT NULL,
-    password_hash   TEXT NOT NULL,
-    display_name    TEXT NOT NULL,
-    avatar_seed     TEXT NOT NULL,
-    created_at      INTEGER NOT NULL,
-    games_played    INTEGER NOT NULL DEFAULT 0,
-    games_won       INTEGER NOT NULL DEFAULT 0,
-    games_lost      INTEGER NOT NULL DEFAULT 0,
-    total_squares_placed INTEGER NOT NULL DEFAULT 0,
-    best_score      INTEGER NOT NULL DEFAULT -1,
-    win_streak      INTEGER NOT NULL DEFAULT 0,
-    current_streak  INTEGER NOT NULL DEFAULT 0
-  );
-
-  CREATE TABLE IF NOT EXISTS auth_tokens (
-    token      TEXT PRIMARY KEY,
-    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at INTEGER NOT NULL,
-    expires_at INTEGER
-  );
-
-  CREATE TABLE IF NOT EXISTS game_records (
-    id        TEXT PRIMARY KEY,
-    room_id   TEXT NOT NULL,
-    played_at INTEGER NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS game_record_players (
-    id                INTEGER PRIMARY KEY AUTOINCREMENT,
-    game_id           TEXT NOT NULL REFERENCES game_records(id) ON DELETE CASCADE,
-    user_id           TEXT,
-    player_name       TEXT NOT NULL,
-    color             TEXT NOT NULL,
-    squares_remaining INTEGER NOT NULL,
-    rank              INTEGER NOT NULL,
-    forfeited         INTEGER NOT NULL DEFAULT 0
-  );
-
-  DROP INDEX IF EXISTS idx_tokens_user;
-  CREATE INDEX IF NOT EXISTS idx_tokens_expires     ON auth_tokens(expires_at);
-  CREATE INDEX IF NOT EXISTS idx_users_leaderboard  ON users(games_won DESC, games_played DESC);
-  CREATE INDEX IF NOT EXISTS idx_grp_game           ON game_record_players(game_id);
-  CREATE INDEX IF NOT EXISTS idx_grp_user           ON game_record_players(user_id);
-  CREATE INDEX IF NOT EXISTS idx_game_played        ON game_records(played_at);
-`);
-// Non-destructive column migration for existing SQLite databases
-const authTokenColumns = db.prepare(`PRAGMA table_info(auth_tokens)`).all();
-if (!authTokenColumns.some(c => c.name === 'expires_at')) {
-    db.exec(`ALTER TABLE auth_tokens ADD COLUMN expires_at INTEGER`);
-}
-console.log(`[UserStore] SQLite database ready at ${DB_PATH}`);
+const DEFAULT_DB_PATH = path.join(__dirname, '..', 'data', 'blokus.db');
 // ─── Prepared Statements ─────────────────────────────────────
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const PUBLIC_USER_COLUMNS = `
@@ -83,53 +22,49 @@ const FULL_USER_COLUMNS = `
   games_played, games_won, games_lost, total_squares_placed,
   best_score, win_streak, current_streak
 `;
-const stmts = {
-    insertUser: db.prepare(`
-    INSERT INTO users (id, username, password_hash, display_name, avatar_seed, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `),
-    getUserByUsername: db.prepare(`SELECT ${FULL_USER_COLUMNS} FROM users WHERE username = ?`),
-    getUserById: db.prepare(`SELECT ${FULL_USER_COLUMNS} FROM users WHERE id = ?`),
-    getPublicProfileById: db.prepare(`SELECT ${PUBLIC_USER_COLUMNS} FROM users WHERE id = ?`),
-    updatePasswordHash: db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`),
-    insertToken: db.prepare(`INSERT INTO auth_tokens (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`),
-    deleteToken: db.prepare(`DELETE FROM auth_tokens WHERE token = ?`),
-    deleteExpiredTokens: db.prepare(`DELETE FROM auth_tokens WHERE expires_at IS NOT NULL AND expires_at < ?`),
-    getTokenInfo: db.prepare(`SELECT user_id, expires_at FROM auth_tokens WHERE token = ?`),
-    updateStats: db.prepare(`
-    UPDATE users SET
-      games_played = ?, games_won = ?, games_lost = ?,
-      total_squares_placed = ?, best_score = ?,
-      win_streak = ?, current_streak = ?
-    WHERE id = ?
-  `),
-    getLeaderboard: db.prepare(`
-    SELECT ${PUBLIC_USER_COLUMNS} FROM users WHERE games_played > 0
-    ORDER BY games_won DESC,
-      CASE WHEN games_played > 0 THEN CAST(games_won AS REAL) / games_played ELSE 0 END DESC,
-      games_played DESC
-    LIMIT ?
-  `),
-    insertGameRecord: db.prepare(`INSERT INTO game_records (id, room_id, played_at) VALUES (?, ?, ?)`),
-    insertGamePlayer: db.prepare(`
-    INSERT INTO game_record_players (game_id, user_id, player_name, color, squares_remaining, rank, forfeited)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `),
-    getPlayerGames: db.prepare(`
-    SELECT DISTINCT gr.id, gr.room_id, gr.played_at FROM game_records gr
-    INNER JOIN game_record_players grp ON grp.game_id = gr.id
-    WHERE grp.user_id = ?
-    ORDER BY gr.played_at DESC
-    LIMIT ?
-  `),
-};
-// Periodically prune expired auth tokens
-stmts.deleteExpiredTokens.run(Date.now());
-const tokenSweepTimer = setInterval(() => {
-    stmts.deleteExpiredTokens.run(Date.now());
-}, 60 * 60 * 1000);
-if (tokenSweepTimer.unref)
-    tokenSweepTimer.unref();
+function createStatements(db) {
+    return {
+        insertUser: db.prepare(`
+      INSERT INTO users (id, username, password_hash, display_name, avatar_seed, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `),
+        getUserByUsername: db.prepare(`SELECT ${FULL_USER_COLUMNS} FROM users WHERE username = ?`),
+        getUserById: db.prepare(`SELECT ${FULL_USER_COLUMNS} FROM users WHERE id = ?`),
+        getPublicProfileById: db.prepare(`SELECT ${PUBLIC_USER_COLUMNS} FROM users WHERE id = ?`),
+        updatePasswordHash: db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`),
+        insertToken: db.prepare(`INSERT INTO auth_tokens (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`),
+        deleteToken: db.prepare(`DELETE FROM auth_tokens WHERE token = ?`),
+        deleteExpiredTokens: db.prepare(`DELETE FROM auth_tokens WHERE expires_at IS NOT NULL AND expires_at < ?`),
+        getTokenInfo: db.prepare(`SELECT user_id, expires_at FROM auth_tokens WHERE token = ?`),
+        updateStats: db.prepare(`
+      UPDATE users SET
+        games_played = ?, games_won = ?, games_lost = ?,
+        total_squares_placed = ?, best_score = ?,
+        win_streak = ?, current_streak = ?
+      WHERE id = ?
+    `),
+        getLeaderboard: db.prepare(`
+      SELECT ${PUBLIC_USER_COLUMNS} FROM users WHERE games_played > 0
+      ORDER BY games_won DESC,
+        CASE WHEN games_played > 0 THEN CAST(games_won AS REAL) / games_played ELSE 0 END DESC,
+        games_played DESC
+      LIMIT ?
+    `),
+        insertGameRecord: db.prepare(`INSERT INTO game_records (id, room_id, played_at) VALUES (?, ?, ?)`),
+        insertGamePlayer: db.prepare(`
+      INSERT INTO game_record_players (game_id, user_id, player_name, color, squares_remaining, rank, forfeited)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `),
+        getPlayerGames: db.prepare(`
+      SELECT DISTINCT gr.id, gr.room_id, gr.played_at FROM game_records gr
+      INNER JOIN game_record_players grp ON grp.game_id = gr.id
+      WHERE grp.user_id = ?
+      ORDER BY gr.played_at DESC
+      LIMIT ?
+    `),
+        getPlayersForGames: (placeholders) => db.prepare(`SELECT game_id, user_id, player_name, color, squares_remaining, rank, forfeited FROM game_record_players WHERE game_id IN (${placeholders}) ORDER BY rank ASC, id ASC`),
+    };
+}
 // ─── Helpers ─────────────────────────────────────────────────
 async function hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');
@@ -185,7 +120,92 @@ function sanitizeUser(user) {
     return safe;
 }
 // ─── Store (public API) ──────────────────────────────────────
-class UserStore {
+export class UserStore {
+    db;
+    stmts;
+    tokenSweepTimer;
+    constructor(dbPath) {
+        const resolvedPath = dbPath || process.env.BLOKUS_DB_PATH || DEFAULT_DB_PATH;
+        if (resolvedPath !== ':memory:') {
+            fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+        }
+        const db = new Database(resolvedPath);
+        if (resolvedPath !== ':memory:') {
+            db.pragma('journal_mode = WAL');
+        }
+        db.pragma('busy_timeout = 5000');
+        db.pragma('foreign_keys = ON');
+        db.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id              TEXT PRIMARY KEY,
+        username        TEXT UNIQUE NOT NULL,
+        password_hash   TEXT NOT NULL,
+        display_name    TEXT NOT NULL,
+        avatar_seed     TEXT NOT NULL,
+        created_at      INTEGER NOT NULL,
+        games_played    INTEGER NOT NULL DEFAULT 0,
+        games_won       INTEGER NOT NULL DEFAULT 0,
+        games_lost      INTEGER NOT NULL DEFAULT 0,
+        total_squares_placed INTEGER NOT NULL DEFAULT 0,
+        best_score      INTEGER NOT NULL DEFAULT -1,
+        win_streak      INTEGER NOT NULL DEFAULT 0,
+        current_streak  INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_tokens (
+        token      TEXT PRIMARY KEY,
+        user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER
+      );
+
+      CREATE TABLE IF NOT EXISTS game_records (
+        id        TEXT PRIMARY KEY,
+        room_id   TEXT NOT NULL,
+        played_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS game_record_players (
+        id                INTEGER PRIMARY KEY AUTOINCREMENT,
+        game_id           TEXT NOT NULL REFERENCES game_records(id) ON DELETE CASCADE,
+        user_id           TEXT,
+        player_name       TEXT NOT NULL,
+        color             TEXT NOT NULL,
+        squares_remaining INTEGER NOT NULL,
+        rank              INTEGER NOT NULL,
+        forfeited         INTEGER NOT NULL DEFAULT 0
+      );
+
+      DROP INDEX IF EXISTS idx_tokens_user;
+      CREATE INDEX IF NOT EXISTS idx_tokens_expires     ON auth_tokens(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_users_leaderboard  ON users(games_won DESC, games_played DESC);
+      CREATE INDEX IF NOT EXISTS idx_grp_game           ON game_record_players(game_id);
+      CREATE INDEX IF NOT EXISTS idx_grp_user           ON game_record_players(user_id);
+      CREATE INDEX IF NOT EXISTS idx_game_played        ON game_records(played_at);
+    `);
+        const authTokenColumns = db.prepare(`PRAGMA table_info(auth_tokens)`).all();
+        if (!authTokenColumns.some(c => c.name === 'expires_at')) {
+            db.exec(`ALTER TABLE auth_tokens ADD COLUMN expires_at INTEGER`);
+        }
+        this.db = db;
+        this.stmts = createStatements(db);
+        this.stmts.deleteExpiredTokens.run(Date.now());
+        this.tokenSweepTimer = setInterval(() => {
+            this.pruneExpiredTokens();
+        }, 60 * 60 * 1000);
+        if (this.tokenSweepTimer.unref)
+            this.tokenSweepTimer.unref();
+        console.log(`[UserStore] SQLite database ready at ${resolvedPath}`);
+    }
+    pruneExpiredTokens(now = Date.now()) {
+        this.stmts.deleteExpiredTokens.run(now);
+    }
+    close() {
+        clearInterval(this.tokenSweepTimer);
+        if (this.db.open) {
+            this.db.close();
+        }
+    }
     // ── Auth ──
     async register(username, password, displayName) {
         if (typeof username !== 'string' || typeof password !== 'string') {
@@ -201,7 +221,7 @@ class UserStore {
         if (password.length < 4 || password.length > MAX_PASSWORD_LENGTH) {
             return { success: false, statusCode: 400, error: `Password must be 4–${MAX_PASSWORD_LENGTH} characters` };
         }
-        const existing = stmts.getUserByUsername.get(normalized);
+        const existing = this.stmts.getUserByUsername.get(normalized);
         if (existing) {
             return { success: false, statusCode: 409, error: 'Username already taken' };
         }
@@ -210,7 +230,7 @@ class UserStore {
         const cleanDisplay = sanitizeDisplayText(displayName, 15, normalized);
         const passwordHash = await hashPassword(password);
         try {
-            stmts.insertUser.run(userId, normalized, passwordHash, cleanDisplay, cleanDisplay, now);
+            this.stmts.insertUser.run(userId, normalized, passwordHash, cleanDisplay, cleanDisplay, now);
         }
         catch (err) {
             if (err?.code === 'SQLITE_CONSTRAINT_UNIQUE' || String(err?.message).includes('UNIQUE constraint failed')) {
@@ -219,7 +239,7 @@ class UserStore {
             throw err;
         }
         const token = this.createToken(userId);
-        const user = rowToUser(stmts.getUserById.get(userId));
+        const user = rowToUser(this.stmts.getUserById.get(userId));
         console.log(`[UserStore] Registered: ${normalized} (${userId})`);
         return { success: true, token, user: sanitizeUser(user) };
     }
@@ -231,7 +251,7 @@ class UserStore {
             return { success: false, statusCode: 401, error: 'Invalid username or password' };
         }
         const normalized = username.toLowerCase().trim();
-        const row = stmts.getUserByUsername.get(normalized);
+        const row = this.stmts.getUserByUsername.get(normalized);
         if (!row) {
             return { success: false, statusCode: 401, error: 'Invalid username or password' };
         }
@@ -240,7 +260,7 @@ class UserStore {
             return { success: false, statusCode: 401, error: 'Invalid username or password' };
         }
         if (check.needsUpgrade) {
-            stmts.updatePasswordHash.run(await hashPassword(password), row.id);
+            this.stmts.updatePasswordHash.run(await hashPassword(password), row.id);
         }
         const token = this.createToken(row.id);
         const user = rowToUser(row);
@@ -248,14 +268,14 @@ class UserStore {
         return { success: true, token, user: sanitizeUser(user) };
     }
     logout(token) {
-        stmts.deleteToken.run(token);
+        this.stmts.deleteToken.run(token);
     }
     // ── Token Lookup ──
     getUserByToken(token) {
         const userId = this.getUserIdByToken(token);
         if (!userId)
             return null;
-        const userRow = stmts.getUserById.get(userId);
+        const userRow = this.stmts.getUserById.get(userId);
         if (!userRow)
             return null;
         return sanitizeUser(rowToUser(userRow));
@@ -263,29 +283,29 @@ class UserStore {
     getUserIdByToken(token) {
         if (typeof token !== 'string' || !token)
             return null;
-        const row = stmts.getTokenInfo.get(token);
+        const row = this.stmts.getTokenInfo.get(token);
         if (!row)
             return null;
         if (row.expires_at !== null && row.expires_at < Date.now()) {
-            stmts.deleteToken.run(token);
+            this.stmts.deleteToken.run(token);
             return null;
         }
         return row.user_id;
     }
     // ── Profile ──
     getProfile(userId) {
-        const row = stmts.getPublicProfileById.get(userId);
+        const row = this.stmts.getPublicProfileById.get(userId);
         if (!row)
             return null;
         const user = rowToPublicProfileUser(row);
-        const gameRows = stmts.getPlayerGames.all(userId, 10);
+        const gameRows = this.stmts.getPlayerGames.all(userId, 10);
         if (gameRows.length === 0) {
             return { user, recentGames: [] };
         }
         // Batch fetch all participants across recent games (eliminates N+1 queries)
         const placeholders = gameRows.map(() => '?').join(',');
-        const playerRows = db
-            .prepare(`SELECT game_id, user_id, player_name, color, squares_remaining, rank, forfeited FROM game_record_players WHERE game_id IN (${placeholders}) ORDER BY rank ASC, id ASC`)
+        const playerRows = this.stmts
+            .getPlayersForGames(placeholders)
             .all(...gameRows.map(g => g.id));
         const playersByGame = new Map();
         for (const p of playerRows) {
@@ -313,7 +333,7 @@ class UserStore {
     }
     // ── Leaderboard ──
     getLeaderboard(limit = 25) {
-        const rows = stmts.getLeaderboard.all(limit);
+        const rows = this.stmts.getLeaderboard.all(limit);
         return rows.map(row => {
             const user = rowToPublicProfileUser(row);
             const winRate = user.stats.gamesPlayed > 0
@@ -326,16 +346,16 @@ class UserStore {
     recordGame(roomId, results) {
         const gameId = generateId('g');
         const now = Date.now();
-        const recordGameTx = db.transaction(() => {
-            stmts.insertGameRecord.run(gameId, roomId, now);
+        const recordGameTx = this.db.transaction(() => {
+            this.stmts.insertGameRecord.run(gameId, roomId, now);
             const updatedUserIds = new Set();
             for (const r of results) {
-                stmts.insertGamePlayer.run(gameId, r.userId || null, r.playerName, r.color, r.forfeited ? 999 : r.squaresRemaining, r.rank, r.forfeited ? 1 : 0);
+                this.stmts.insertGamePlayer.run(gameId, r.userId || null, r.playerName, r.color, r.forfeited ? 999 : r.squaresRemaining, r.rank, r.forfeited ? 1 : 0);
                 // Update user stats if authenticated (at most once per userId per match)
                 if (!r.userId || updatedUserIds.has(r.userId))
                     continue;
                 updatedUserIds.add(r.userId);
-                const userRow = stmts.getUserById.get(r.userId);
+                const userRow = this.stmts.getUserById.get(r.userId);
                 if (!userRow)
                     continue;
                 const isWinner = r.rank === 1 && !r.forfeited;
@@ -357,7 +377,7 @@ class UserStore {
                 }
                 let currentStreak = isWinner ? userRow.current_streak + 1 : 0;
                 let winStreak = Math.max(userRow.win_streak, currentStreak);
-                stmts.updateStats.run(gamesPlayed, gamesWon, gamesLost, totalSquaresPlaced, bestScore, winStreak, currentStreak, r.userId);
+                this.stmts.updateStats.run(gamesPlayed, gamesWon, gamesLost, totalSquaresPlaced, bestScore, winStreak, currentStreak, r.userId);
             }
         });
         recordGameTx();
@@ -367,8 +387,24 @@ class UserStore {
     createToken(userId) {
         const now = Date.now();
         const token = `auth_${crypto.randomBytes(24).toString('hex')}`;
-        stmts.insertToken.run(token, userId, now, now + TOKEN_TTL_MS);
+        this.stmts.insertToken.run(token, userId, now, now + TOKEN_TTL_MS);
         return token;
     }
 }
-export const userStore = new UserStore();
+export function createUserStore(dbPath) {
+    return new UserStore(dbPath);
+}
+let defaultUserStore = null;
+export function getDefaultUserStore() {
+    if (!defaultUserStore) {
+        defaultUserStore = new UserStore();
+    }
+    return defaultUserStore;
+}
+export const userStore = new Proxy({}, {
+    get(_target, prop) {
+        const instance = getDefaultUserStore();
+        const value = instance[prop];
+        return typeof value === 'function' ? value.bind(instance) : value;
+    },
+});

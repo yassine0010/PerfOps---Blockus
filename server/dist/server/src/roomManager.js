@@ -1,22 +1,43 @@
 import crypto from 'crypto';
 import { GameRoom } from "./gameRoom.js";
+import { redisCluster } from "./redisCluster.js";
 const FINISHED_ROOM_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const IDLE_WAITING_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export class RoomManager {
     rooms = new Map();
     playerSessions = new Map();
-    constructor() {
+    cleanupTimer;
+    registry;
+    constructor(registry = redisCluster) {
+        this.registry = registry;
         // Periodic room and session cleanup check every 60 seconds
-        const cleanupTimer = setInterval(() => this.cleanupInactiveRooms(), 60000);
-        if (cleanupTimer.unref)
-            cleanupTimer.unref();
+        this.cleanupTimer = setInterval(() => this.cleanupInactiveRooms(), 60000);
+        if (this.cleanupTimer.unref)
+            this.cleanupTimer.unref();
     }
     createRoom() {
         let roomId = this.generateRoomCode();
         while (this.rooms.has(roomId)) {
             roomId = this.generateRoomCode();
         }
+        const room = this.registerLocalRoom(roomId);
+        this.registry.refreshRoom(roomId);
+        return room;
+    }
+    async createRoomAsync() {
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const roomId = this.generateRoomCode();
+            if (this.rooms.has(roomId))
+                continue;
+            const claimed = await this.registry.claimRoom(roomId);
+            if (claimed) {
+                return this.registerLocalRoom(roomId);
+            }
+        }
+        throw new Error('Unable to allocate a unique room code');
+    }
+    registerLocalRoom(roomId) {
         const room = new GameRoom(roomId);
         room.onPlayerRemoved = (id, playerId) => this.removePlayerSessions(id, playerId);
         room.onRoomAbandoned = (id) => this.removeRoom(id);
@@ -56,6 +77,7 @@ export class RoomManager {
         if (room) {
             room.destroy();
             this.rooms.delete(roomId);
+            this.registry.releaseRoom(roomId);
         }
         for (const [token, session] of this.playerSessions.entries()) {
             if (session.roomId === roomId) {
@@ -63,6 +85,13 @@ export class RoomManager {
             }
         }
         console.log(`[RoomManager] Room removed: ${roomId}`);
+    }
+    shutdown() {
+        clearInterval(this.cleanupTimer);
+        for (const roomId of Array.from(this.rooms.keys())) {
+            this.removeRoom(roomId);
+        }
+        this.playerSessions.clear();
     }
     getRoomStatusCounts() {
         const counts = { WAITING: 0, IN_PROGRESS: 0, FINISHED: 0 };

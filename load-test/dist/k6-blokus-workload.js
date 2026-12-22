@@ -436,33 +436,34 @@ function setup() {
   const httpHost = __ENV.HTTP_HOST || __ENV.WS_HOST || "localhost:3001";
   const httpProtocol = __ENV.HTTP_PROTOCOL || "http";
   const baseUrl = `${httpProtocol}://${httpHost}`;
+  const profilerToken = __ENV.PROFILER_TOKEN || "";
   if (!shouldProfile) {
-    return { isProfiling: false, baseUrl };
+    return { isProfiling: false, baseUrl, profilerToken };
   }
   console.log(`[k6 setup] Initiating V8 CPU Profile capture at ${baseUrl}/api/debug/profile/start`);
   try {
-    const res = http.post(`${baseUrl}/api/debug/profile/start`, JSON.stringify({}), {
-      headers: { "Content-Type": "application/json" }
-    });
+    const headers = { "Content-Type": "application/json" };
+    if (profilerToken) headers["Authorization"] = `Bearer ${profilerToken}`;
+    const res = http.post(`${baseUrl}/api/debug/profile/start`, JSON.stringify({}), { headers });
     if (res.status === 200) {
       console.log("\u{1F525} [k6 setup] V8 CPU Profiler active on server. Profiling load test execution...");
-      return { isProfiling: true, baseUrl };
+      return { isProfiling: true, baseUrl, profilerToken };
     } else {
       console.warn(`[k6 setup] Profiler start responded with HTTP ${res.status}`);
     }
   } catch (err) {
     console.warn("[k6 setup] Failed to trigger profiler start:", err);
   }
-  return { isProfiling: false, baseUrl };
+  return { isProfiling: false, baseUrl, profilerToken };
 }
 function teardown(data) {
   if (!data || !data.isProfiling) return;
   const baseUrl = data.baseUrl || `http://${__ENV.HTTP_HOST || __ENV.WS_HOST || "localhost:3001"}`;
   console.log(`[k6 teardown] Stopping V8 CPU Profile capture at ${baseUrl}/api/debug/profile/stop`);
   try {
-    const res = http.post(`${baseUrl}/api/debug/profile/stop`, JSON.stringify({ filename: "load-test.cpuprofile" }), {
-      headers: { "Content-Type": "application/json" }
-    });
+    const headers = { "Content-Type": "application/json" };
+    if (data.profilerToken) headers["Authorization"] = `Bearer ${data.profilerToken}`;
+    const res = http.post(`${baseUrl}/api/debug/profile/stop`, JSON.stringify({ filename: "load-test.cpuprofile" }), { headers });
     if (res.status === 200) {
       const body = JSON.parse(res.body);
       console.log(`
@@ -486,15 +487,26 @@ function k6_blokus_workload_default() {
   const wsHost = __ENV.WS_HOST || "localhost:3001";
   const httpHost = __ENV.HTTP_HOST || wsHost;
   const httpProtocol = __ENV.HTTP_PROTOCOL || "http";
+  const wsProtocol = __ENV.WS_PROTOCOL || (httpProtocol === "https" ? "wss" : "ws");
   const baseUrl = `${httpProtocol}://${httpHost}`;
-  const url = `ws://${wsHost}/ws`;
+  const url = `${wsProtocol}://${wsHost}/ws`;
   const thinkDelaySec = parseFloat(__ENV.THINK_DELAY_SEC || "0.6");
   const vuId = __VU;
   const iterId = __ITER;
   const botName = `k6-bot-${vuId}-${iterId}`;
+  const lbAttemptId = `k6_lb_${vuId}_${iterId}_${Date.now()}`;
+  http.post(`${baseUrl}/api/metrics/attempt-start`, JSON.stringify({ attemptId: lbAttemptId, action: "leaderboard" }), {
+    headers: { "Content-Type": "application/json" },
+    tags: { name: "AttemptStart" }
+  });
   const lbRes = http.get(`${baseUrl}/api/leaderboard`, { tags: { name: "GetLeaderboard" } });
   pageResponseMs.add(lbRes.timings.duration);
   pageSuccessRate.add(lbRes.status === 200 ? 1 : 0);
+  http.post(
+    `${baseUrl}/api/metrics/attempt-finish`,
+    JSON.stringify({ attemptId: lbAttemptId, outcome: lbRes.status === 200 ? "success" : "failure" }),
+    { headers: { "Content-Type": "application/json" }, tags: { name: "AttemptFinish" } }
+  );
   check(lbRes, { "Leaderboard HTTP 200": (r) => r.status === 200 });
   const profRes = http.get(`${baseUrl}/api/profile/${botName}`, { tags: { name: "GetProfile" } });
   pageResponseMs.add(profRes.timings.duration);
