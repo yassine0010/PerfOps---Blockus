@@ -15,6 +15,7 @@
     "k6:run": "k6 run load-test/dist/k6-blokus-workload.js",
     "k6:smoke": "k6 run --vus 1 --duration 30s load-test/dist/k6-blokus-workload.js",
     "k6:stress": "k6 run --vus 25 --duration 2m load-test/dist/k6-blokus-workload.js",
+    "k6:cross-node": "k6 run load-test/dist/k6-cross-node.js",
     "k6:profile": "npm run build:k6 && k6 run -e PROFILE=true --vus 10 --duration 30s load-test/dist/k6-blokus-workload.js",
     "flamegraph": "npx speedscope load-test.cpuprofile"
   }

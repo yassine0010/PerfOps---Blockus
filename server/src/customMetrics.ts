@@ -91,6 +91,38 @@ const clientMessagesReceivedCounter = new client.Counter({
   registers: [customRegister],
 });
 
+// ─── Redis Cross-Node Coordination Metrics ────────────────────
+const redisConnectedGauge = new client.Gauge({
+  name: 'blokus_redis_connected',
+  help: 'Whether Redis Pub/Sub and registry connections are ready (1=ready, 0=disconnected/disabled).',
+  registers: [customRegister],
+});
+
+const redisRelayMessagesCounter = new client.Counter({
+  name: 'blokus_redis_relay_messages_total',
+  help: 'Cross-node WebSocket/room messages relayed via Redis Pub/Sub.',
+  labelNames: ['direction', 'kind'] as const,
+  registers: [customRegister],
+});
+
+const redisRelayLatencyHistogram = new client.Histogram({
+  name: 'blokus_redis_relay_latency_ms',
+  help: 'Cross-node Redis Pub/Sub message delivery latency (ms).',
+  buckets: [0.5, 1, 2, 5, 10, 25, 50, 100, 250],
+  registers: [customRegister],
+});
+
+const ALLOWED_RELAY_KINDS = new Set([
+  'REMOTE_JOIN_REQ',
+  'REMOTE_JOIN_RES',
+  'REMOTE_CLIENT_MSG',
+  'REMOTE_DISCONNECT',
+  'REMOTE_LEAVE',
+  'REMOTE_SEND',
+  'REMOTE_CLOSE',
+  'other',
+]);
+
 const ALLOWED_WS_CLOSE_CODES = new Set([
   '1000', '1001', '1002', '1003', '1005', '1006', '1007', '1008',
   '1009', '1010', '1011', '1012', '1013', '1015',
@@ -173,6 +205,19 @@ export const customMetrics = {
 
   recordMoveRejectedReason(reason: string) {
     movesRejectedByReasonCounter.inc({ reason: normalizeRejectionReason(reason) });
+  },
+
+  // Redis Cross-Node Coordination
+  setRedisConnected(connected: boolean) {
+    redisConnectedGauge.set(connected ? 1 : 0);
+  },
+
+  recordRedisRelay(direction: 'inbound' | 'outbound', kind: string, latencyMs?: number) {
+    const safeKind = ALLOWED_RELAY_KINDS.has(kind) ? kind : 'other';
+    redisRelayMessagesCounter.inc({ direction, kind: safeKind });
+    if (direction === 'inbound' && typeof latencyMs === 'number' && Number.isFinite(latencyMs) && latencyMs >= 0) {
+      redisRelayLatencyHistogram.observe(latencyMs);
+    }
   },
 
   // Client events

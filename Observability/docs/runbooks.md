@@ -305,7 +305,7 @@ Operational runbooks for all 31 Prometheus and Loki alert rules in [`Observabili
   curl -fsS http://127.0.0.1:3001/api/debug/profile/status
   curl -fsS -X POST http://127.0.0.1:3001/api/debug/profile/start && sleep 15 && curl -fsS -X POST http://127.0.0.1:3001/api/debug/profile/stop
   ```
-  If legitimate player concurrency exceeds one Node.js core, enable a second backend instance (`sudo systemctl enable --now blokus@3002`) and uncomment `server 127.0.0.1:3002` in `nginx.conf` `upstream blokus_backend` (`ip_hash`); Prometheus discovers `:3002` automatically via `file_sd_configs`.
+  If legitimate player concurrency exceeds one Node.js core, enable a second backend instance (`sudo systemctl enable --now blokus@3002`, with `REDIS_URL=redis://127.0.0.1:6379` active) and uncomment `server 127.0.0.1:3002` in `nginx.conf` `upstream blokus_backend` (`least_conn`); Prometheus discovers `:3002` automatically via `file_sd_configs`.
 - **Escalate if:** CPU stays > 80% with low active rooms/connections (indicating a hot loop bug) or CPU saturation is causing `EventLoopLag` / `SLO3SlowMoves`.
 
 ---

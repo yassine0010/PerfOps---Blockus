@@ -20,9 +20,10 @@ Step-by-step production setup on an **Ubuntu / Debian Linux VM**, organized into
 2. Deploy the repository to `/var/www/blokus` (or your target directory) and install dependencies:
    ```bash
    cd /var/www/blokus
-   npm --prefix server ci
+   npm --prefix server install
    npm --prefix client ci
    ```
+   *(Run `npm --prefix server install` after pulling `ioredis` updates, or `npm --prefix server ci` once `server/package-lock.json` is regenerated.)*
 3. Build the production React SPA (`client/dist`) and verify TypeScript compilation on the server:
    ```bash
    npm run build
@@ -78,6 +79,7 @@ How the directives inside `blokus@.service` work together:
 | `User=www-data` / `Group=www-data` | Runs the Node.js server unprivileged as `www-data` instead of `root`. |
 | `WorkingDirectory=/var/www/blokus/server` | Matches `package.json` so `userStore.ts` writes SQLite (`WAL`) to `server/data/blokus.db`. |
 | `Environment=PORT=%i` | Passes the port from `blokus@<port>` into `server/src/server.ts` so each instance listens on its own port (`3001`, `3002`, …). |
+| `Environment=REDIS_URL=redis://127.0.0.1:6379` | Connects each backend to local Redis for cross-node room routing, WebSocket Pub/Sub relay, and SLI-1 `GETDEL` coordination (optional in local dev). |
 | `ExecStartPost=+/.../sync-targets.sh` | Runs automatically right after any `blokus@<port>` starts. The `+` tells `systemd` to run *only this script* with root permissions (so it can write `blokus-app.json` while Node stays `www-data`). |
 | `ExecStopPost=+/.../sync-targets.sh` | Runs automatically right after any `blokus@<port>` stops. |
 
@@ -101,6 +103,7 @@ How the directives inside `blokus@.service` work together:
    WorkingDirectory=/var/www/blokus/server
    Environment=NODE_ENV=production
    Environment=PORT=%i
+   Environment=REDIS_URL=redis://127.0.0.1:6379
    ExecStart=/var/www/blokus/server/node_modules/.bin/tsx src/server.ts
    ExecStartPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
    ExecStopPost=+/var/www/blokus/Observability/prometheus/sync-targets.sh
@@ -162,12 +165,13 @@ Always **start & verify the backend first**, then send Nginx traffic to it:
    Edit `/etc/nginx/nginx.conf` (`upstream blokus_backend`) to uncomment `server 127.0.0.1:3002 ...;` (or add new ports):
    ```nginx
    upstream blokus_backend {
-       ip_hash;
+       least_conn;
        server 127.0.0.1:3001 max_fails=3 fail_timeout=10s;
        server 127.0.0.1:3002 max_fails=3 fail_timeout=10s;
        keepalive 32;
    }
    ```
+   *(With `REDIS_URL` active, `least_conn` balances new connections across both processes while cross-node players relay over Redis Pub/Sub. Keep the `redis` container running in both 1-instance and 2-instance benchmarks for an apples-to-apples comparison.)*
    Test configuration syntax and reload Nginx without dropping active workers:
    ```bash
    sudo nginx -t && sudo systemctl reload nginx
@@ -217,6 +221,7 @@ All observability components live in [`Observability/`](Observability/) and run 
 
 | Service | Loopback Address | Config / Purpose |
 | :--- | :--- | :--- |
+| **Redis** | `127.0.0.1:6379` | `redis:7-alpine` — ephemeral room registry, cross-node Pub/Sub relay, and SLI-1 `GETDEL` coordination |
 | **Prometheus** | `127.0.0.1:9090` | [`Observability/prometheus.yml`](Observability/prometheus.yml) — 10s scrape interval, 35-day TSDB retention, alert rules |
 | **Alertmanager** | `127.0.0.1:9093` | [`Observability/alertmanager/alertmanager.yml`](Observability/alertmanager/alertmanager.yml) — routes alerts to PagerDuty and Slack |
 | **Node Exporter** | `127.0.0.1:9100` | Host CPU, PSI, memory, disk, filesystem, and network metrics |

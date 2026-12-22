@@ -7,22 +7,31 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const esbuildBin = path.resolve(__dirname, '../client/node_modules/.bin/esbuild');
-const inputFile = path.resolve(__dirname, 'k6/k6-blokus-workload.ts');
 const outDir = path.resolve(__dirname, 'dist');
-const outputFile = path.resolve(outDir, 'k6-blokus-workload.js');
+const targets = [
+  {
+    input: path.resolve(__dirname, 'k6/k6-blokus-workload.ts'),
+    output: path.resolve(outDir, 'k6-blokus-workload.js'),
+  },
+  {
+    input: path.resolve(__dirname, 'k6/k6-cross-node.ts'),
+    output: path.resolve(outDir, 'k6-cross-node.js'),
+  },
+];
 
 if (!fs.existsSync(outDir)) {
   fs.mkdirSync(outDir, { recursive: true });
 }
 
-console.log(`📦 Bundling k6 workload script...`);
-console.log(`   Source: ${inputFile}`);
-console.log(`   Output: ${outputFile}`);
+console.log(`📦 Bundling k6 workload scripts...`);
 
 try {
-  const cmd = `"${esbuildBin}" "${inputFile}" --bundle --format=esm --external:k6 --external:k6/* --outfile="${outputFile}"`;
-  execSync(cmd, { stdio: 'inherit' });
-  console.log(`✅ Build complete! You can now run: k6 run "${outputFile}"`);
+  for (const target of targets) {
+    console.log(`   ${target.input} -> ${target.output}`);
+    const cmd = `"${esbuildBin}" "${target.input}" --bundle --format=esm --external:k6 --external:k6/* --outfile="${target.output}"`;
+    execSync(cmd, { stdio: 'inherit' });
+  }
+  console.log(`✅ Build complete! You can now run: k6 run "${targets[0].output}"`);
 } catch (err) {
   console.error(`❌ Build failed:`, err);
   process.exit(1);

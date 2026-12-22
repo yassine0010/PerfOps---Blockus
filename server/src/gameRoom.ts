@@ -1,4 +1,3 @@
-import { WebSocket } from 'ws';
 import { sliMetrics } from './sliMetrics.ts';
 import { customMetrics } from './customMetrics.ts';
 import { ALL_PIECE_IDS, PIECES } from '../../shared/pieces.ts';
@@ -16,8 +15,22 @@ import type {
   ServerMessage
 } from '../../shared/types.ts';
 
+const WS_CONNECTING = 0;
+const WS_OPEN = 1;
+
+export interface RoomSocket {
+  readonly isRemote?: boolean;
+  readonly connId?: string;
+  readyState: number;
+  bufferedAmount: number;
+  isReplaced?: boolean;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  terminate(): void;
+}
+
 export interface RoomPlayer extends PlayerInfo {
-  ws: WebSocket | null; // null for bots
+  ws: RoomSocket | null; // null for bots
   isBot?: boolean;
   originalName?: string;
   userId?: string; // Set if player authenticated via HTTP API
@@ -124,14 +137,14 @@ export class GameRoom {
         const ws = player.ws;
         player.ws = null;
         try {
-          if (ws.readyState === WebSocket.OPEN) {
+          if (ws.readyState === WS_OPEN) {
             ws.send(JSON.stringify({
               type: 'ERROR',
               message: 'Room closed due to inactivity.',
               code: 'ROOM_NOT_FOUND'
             }));
             ws.close(4003, 'Room expired');
-          } else if (ws.readyState === WebSocket.CONNECTING) {
+          } else if (ws.readyState === WS_CONNECTING) {
             ws.terminate();
           }
         } catch {
@@ -243,7 +256,7 @@ export class GameRoom {
     return false;
   }
 
-  public addPlayer(name: string, isHost: boolean, avatarSeed?: string, ws?: WebSocket, userId?: string): RoomPlayer {
+  public addPlayer(name: string, isHost: boolean, avatarSeed?: string, ws?: RoomSocket, userId?: string): RoomPlayer {
     const playerId = 'p_' + Math.random().toString(36).substring(2, 9);
     const assignedColor = this.getAvailableColor();
 
@@ -336,7 +349,7 @@ export class GameRoom {
     return true;
   }
 
-  public kickPlayer(requesterId: string, targetPlayerId: string): { success: boolean; ws?: WebSocket | null; error?: string } {
+  public kickPlayer(requesterId: string, targetPlayerId: string): { success: boolean; ws?: RoomSocket | null; error?: string } {
     if (this.status !== 'WAITING') {
       return { success: false, error: 'Players can only be kicked in the lobby.' };
     }
@@ -552,7 +565,7 @@ export class GameRoom {
     return true;
   }
 
-  public reconnectPlayer(playerId: string, ws: WebSocket): boolean {
+  public reconnectPlayer(playerId: string, ws: RoomSocket): boolean {
     const player = this.players.get(playerId);
     if (!player || player.forfeited) return false;
 
@@ -1418,7 +1431,7 @@ export class GameRoom {
   public broadcast(message: ServerMessage): void {
     const payload = JSON.stringify(message);
     for (const player of this.players.values()) {
-      if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+      if (player.ws && player.ws.readyState === WS_OPEN) {
         if (player.ws.bufferedAmount > 1_000_000) {
           console.warn(`[GameRoom] Dropping broadcast ${message.type} to ${player.id}: bufferedAmount=${player.ws.bufferedAmount}`);
           continue;

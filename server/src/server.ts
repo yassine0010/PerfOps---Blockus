@@ -3,12 +3,15 @@ import express from 'express';
 import http from 'http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { PLAYER_COLORS, sanitizeDisplayText } from '../../shared/board.ts';
-import type { ClientMessage } from '../../shared/types.ts';
+import type { ClientMessage, ServerMessage } from '../../shared/types.ts';
+import type { GameRoom, RoomSocket } from './gameRoom.ts';
 import { RoomManager } from './roomManager.ts';
 import { userStore } from './userStore.ts';
 import { sliMetrics } from './sliMetrics.ts';
 import { customMetrics } from './customMetrics.ts';
 import { cpuProfiler } from './profiler.ts';
+import { SliAttemptTracker } from './sliAttemptTracker.ts';
+import { redisCluster, type ClusterEnvelope } from './redisCluster.ts';
 
 const app = express();
 const server = http.createServer(app);
@@ -47,6 +50,17 @@ interface WsRateState {
   throttledInWindow: boolean;
   actionTimestamps: Map<string, number>; // last timestamp per action type
   turnActionState: Map<string, { turnKey: string; timestamp: number }>; // per-turn cooldowns for PLACE_PIECE / PASS_TURN
+}
+
+function createRateState(): WsRateState {
+  return {
+    msgCount: 0,
+    windowStart: Date.now(),
+    violations: 0,
+    throttledInWindow: false,
+    actionTimestamps: new Map(),
+    turnActionState: new Map(),
+  };
 }
 
 const WS_GLOBAL_LIMIT = 20;  // max messages per second per connection
@@ -271,19 +285,8 @@ app.get('/api/leaderboard', (req, res) => {
 // The client sends "attempt started" immediately via navigator.sendBeacon when an action starts.
 // If a matching response arrives, the client sends "attempt-finish" (success / failure / excluded).
 // If the tab is closed with no response at all, the watchdog timer fires and counts it as a failure.
-const appCounters = { attempts: 0, success: 0 };
+const attemptTracker = new SliAttemptTracker({ store: redisCluster.createAttemptStore() });
 const MAX_JOIN_BATCH = 50;
-
-interface PendingAttempt {
-  action: string;
-  startedAt: number;
-  timer: NodeJS.Timeout;
-}
-
-const pendingAttempts = new Map<string, PendingAttempt>();
-const recentlyTimedOut = new Set<string>();
-const ATTEMPT_TIMEOUT_MS = 15000;
-const MAX_PENDING_ATTEMPTS = 10000;
 
 function parseMetricBody(req: express.Request): any {
   if (typeof req.body === 'object' && req.body !== null) return req.body;
@@ -298,89 +301,38 @@ function parseMetricBody(req: express.Request): any {
 }
 
 // POST /api/metrics/attempt-start
-app.post('/api/metrics/attempt-start', (req, res) => {
-  const body = parseMetricBody(req);
-  const { attemptId, action } = body;
-  if (!attemptId || typeof attemptId !== 'string') {
-    return res.status(400).json({ error: 'Missing or invalid attemptId' });
-  }
-
-  // Prevent memory exhaustion
-  if (pendingAttempts.size >= MAX_PENDING_ATTEMPTS) {
-    const firstKey = pendingAttempts.keys().next().value;
-    if (firstKey) {
-      const old = pendingAttempts.get(firstKey);
-      if (old) clearTimeout(old.timer);
-      pendingAttempts.delete(firstKey);
+app.post('/api/metrics/attempt-start', async (req, res) => {
+  try {
+    const body = parseMetricBody(req);
+    const { attemptId, action } = body;
+    if (!attemptId || typeof attemptId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid attemptId' });
     }
+    await attemptTracker.startAttempt(attemptId, String(action || 'unknown'));
+    res.sendStatus(204);
+  } catch (err) {
+    console.error('[SLI-1] Error starting attempt:', err);
+    res.sendStatus(500);
   }
-
-  const existing = pendingAttempts.get(attemptId);
-  if (existing) {
-    clearTimeout(existing.timer);
-  }
-
-  const timer = setTimeout(() => {
-    pendingAttempts.delete(attemptId);
-    recentlyTimedOut.add(attemptId);
-    if (recentlyTimedOut.size > 1000) {
-      const first = recentlyTimedOut.values().next().value;
-      if (first) recentlyTimedOut.delete(first);
-    }
-
-    // No response arrived before timeout: tab closed with no response, network dropped, etc.
-    // Counts as a failure:
-    appCounters.attempts++;
-  }, ATTEMPT_TIMEOUT_MS);
-
-  if (timer.unref) timer.unref();
-
-  pendingAttempts.set(attemptId, {
-    action: String(action || 'unknown'),
-    startedAt: Date.now(),
-    timer,
-  });
-
-  res.sendStatus(204);
 });
 
 // POST /api/metrics/attempt-finish
-app.post('/api/metrics/attempt-finish', (req, res) => {
-  const body = parseMetricBody(req);
-  const { attemptId, outcome } = body;
-  if (!attemptId || typeof attemptId !== 'string') {
-    return res.status(400).json({ error: 'Missing or invalid attemptId' });
-  }
-  if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'excluded') {
-    return res.status(400).json({ error: 'Invalid outcome' });
-  }
-
-  const pending = pendingAttempts.get(attemptId);
-  if (pending) {
-    clearTimeout(pending.timer);
-    pendingAttempts.delete(attemptId);
-
-    if (outcome === 'success') {
-      appCounters.attempts++;
-      appCounters.success++;
-    } else if (outcome === 'failure') {
-      appCounters.attempts++;
+app.post('/api/metrics/attempt-finish', async (req, res) => {
+  try {
+    const body = parseMetricBody(req);
+    const { attemptId, outcome } = body;
+    if (!attemptId || typeof attemptId !== 'string') {
+      return res.status(400).json({ error: 'Missing or invalid attemptId' });
     }
-    // 'excluded' (user typos, wrong room code, bad password): do not increment attempts or success
-  } else if (!recentlyTimedOut.has(attemptId)) {
-    // Finished directly without prior pending start
-    if (outcome === 'success') {
-      appCounters.attempts++;
-      appCounters.success++;
-    } else if (outcome === 'failure') {
-      appCounters.attempts++;
+    if (outcome !== 'success' && outcome !== 'failure' && outcome !== 'excluded') {
+      return res.status(400).json({ error: 'Invalid outcome' });
     }
-  } else {
-    // Already timed out and counted as failure; clean up tracking set
-    recentlyTimedOut.delete(attemptId);
+    await attemptTracker.finishAttempt(attemptId, outcome);
+    res.sendStatus(204);
+  } catch (err) {
+    console.error('[SLI-1] Error finishing attempt:', err);
+    res.sendStatus(500);
   }
-
-  res.sendStatus(204);
 });
 
 // POST /api/metrics/join-duration (SLI-2: client reports how long the join took)
@@ -428,10 +380,7 @@ app.post('/api/metrics/join', (req, res) => {
     }
   }
 
-  for (const outcome of outcomes) {
-    appCounters.attempts++;
-    if (outcome === 'success') appCounters.success++;
-  }
+  attemptTracker.recordBatchOutcomes(outcomes);
 
   res.sendStatus(204);
 });
@@ -461,19 +410,20 @@ app.get('/metrics', async (req, res) => {
     customMetrics.setWsBufferedAmount(totalBuffered);
 
     const customText = await customMetrics.toPrometheusText();
+    const { attempts, success } = attemptTracker.counters;
     const sliText = [
       '# HELP blokus_app_actions_total Key user actions across the app (Host/Join, login, menus).',
       '# TYPE blokus_app_actions_total counter',
-      `blokus_app_actions_total ${appCounters.attempts}`,
+      `blokus_app_actions_total ${attempts}`,
       '# HELP blokus_app_actions_success_total Successful key user actions.',
       '# TYPE blokus_app_actions_success_total counter',
-      `blokus_app_actions_success_total ${appCounters.success}`,
+      `blokus_app_actions_success_total ${success}`,
       '# HELP blokus_join_attempts_total Alias for compatibility with join queries.',
       '# TYPE blokus_join_attempts_total counter',
-      `blokus_join_attempts_total ${appCounters.attempts}`,
+      `blokus_join_attempts_total ${attempts}`,
       '# HELP blokus_join_success_total Alias for compatibility with join queries.',
       '# TYPE blokus_join_success_total counter',
-      `blokus_join_success_total ${appCounters.success}`,
+      `blokus_join_success_total ${success}`,
       '',
       // SLI 2–6 metrics
       sliMetrics.toPrometheusText(),
@@ -498,11 +448,529 @@ app.use((err: any, _req: express.Request, res: express.Response, next: express.N
   next(err);
 });
 
+// ─── Cross-Node Room Relay & Shared Dispatch Helpers ─────────
+
+interface RemoteBinding {
+  ownerNodeId: string;
+  roomId: string;
+  playerId: string;
+}
+
+interface LocalConnection {
+  connId: string;
+  ws: WebSocket;
+  rateState: WsRateState;
+  send: (msg: ServerMessage) => void;
+  getRoomId: () => string | null;
+  getPlayerId: () => string | null;
+  getRemoteBinding: () => RemoteBinding | null;
+  setLocalRoom: (roomId: string, playerId: string) => void;
+  setRemoteBinding: (binding: RemoteBinding) => void;
+  clearBinding: () => void;
+  leavePreviousRoom: (excludeRoomId?: string) => void;
+  clearIdleTimeout: () => void;
+  armIdleTimeout: () => void;
+}
+
+interface PendingRemoteJoin {
+  connId: string;
+  ownerNodeId: string;
+  timer: NodeJS.Timeout;
+}
+
+const localSockets = new Map<string, LocalConnection>();
+const remoteRateStates = new Map<string, WsRateState>();
+const pendingRemoteJoins = new Map<string, PendingRemoteJoin>();
+const REMOTE_JOIN_TIMEOUT_MS = 5000;
+
+type JoinOwnerResult =
+  | {
+      ok: true;
+      isReconnect: boolean;
+      playerId: string;
+      playerToken: string;
+      stateMessage: Extract<ServerMessage, { type: 'ROOM_JOINED' }>;
+    }
+  | {
+      ok: false;
+      errorMessage: Extract<ServerMessage, { type: 'ERROR' }>;
+    };
+
+function processJoinRoomOnOwner(
+  room: GameRoom,
+  msg: Extract<ClientMessage, { type: 'JOIN_ROOM' }>,
+  socket: RoomSocket,
+  rateState: WsRateState,
+  joinUserId?: string
+): JoinOwnerResult {
+  if (!room.onGameEnd) {
+    room.onGameEnd = (roomId, results) => {
+      userStore.recordGame(roomId, results);
+    };
+  }
+
+  // Check authenticated session token when reconnecting to an existing player slot
+  if (typeof msg.existingPlayerId === 'string' && msg.existingPlayerId) {
+    if (!room.players.has(msg.existingPlayerId)) {
+      return {
+        ok: false,
+        errorMessage: { type: 'ERROR', message: 'Session expired. Room slot no longer exists.', code: 'ROOM_NOT_FOUND' },
+      };
+    }
+    const session = typeof msg.playerToken === 'string' ? roomManager.getSession(msg.playerToken) : undefined;
+    if (!session || session.roomId !== room.roomId || session.playerId !== msg.existingPlayerId) {
+      return {
+        ok: false,
+        errorMessage: { type: 'ERROR', message: 'Invalid reconnect token.', code: 'ROOM_NOT_FOUND' },
+      };
+    }
+    if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
+      return {
+        ok: false,
+        errorMessage: { type: 'ERROR', message: 'Action too fast — please wait' },
+      };
+    }
+
+    const reconnected = room.reconnectPlayer(msg.existingPlayerId, socket);
+    if (!reconnected) {
+      return {
+        ok: false,
+        errorMessage: { type: 'ERROR', message: 'Cannot rejoin after forfeiting this match.', code: 'ROOM_NOT_FOUND' },
+      };
+    }
+
+    recordActionCooldown(rateState, 'JOIN_ROOM');
+    return {
+      ok: true,
+      isReconnect: true,
+      playerId: msg.existingPlayerId,
+      playerToken: msg.playerToken!,
+      stateMessage: {
+        type: 'ROOM_JOINED',
+        roomId: room.roomId,
+        playerId: msg.existingPlayerId,
+        playerToken: msg.playerToken!,
+        state: room.getRoomState(),
+      },
+    };
+  }
+
+  if (room.status !== 'WAITING') {
+    return {
+      ok: false,
+      errorMessage: { type: 'ERROR', message: 'Game has already started.' },
+    };
+  }
+
+  if (room.getPlayerCount() >= 4) {
+    return {
+      ok: false,
+      errorMessage: { type: 'ERROR', message: 'Room is already full (max 4 players).' },
+    };
+  }
+
+  if (joinUserId && Array.from(room.players.values()).some(p => p.userId === joinUserId)) {
+    return {
+      ok: false,
+      errorMessage: { type: 'ERROR', message: 'You are already in this room.' },
+    };
+  }
+
+  if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
+    return {
+      ok: false,
+      errorMessage: { type: 'ERROR', message: 'Action too fast — please wait' },
+    };
+  }
+
+  const safeJoinName = typeof msg.playerName === 'string' ? msg.playerName : 'Player';
+  const safeJoinSeed = typeof msg.avatarSeed === 'string' ? msg.avatarSeed : undefined;
+  const player = room.addPlayer(safeJoinName, false, safeJoinSeed, socket, joinUserId);
+  const token = `tok_${crypto.randomBytes(16).toString('hex')}`;
+  roomManager.registerSession(token, room.roomId, player.id);
+  recordActionCooldown(rateState, 'JOIN_ROOM');
+
+  return {
+    ok: true,
+    isReconnect: false,
+    playerId: player.id,
+    playerToken: token,
+    stateMessage: {
+      type: 'ROOM_JOINED',
+      roomId: room.roomId,
+      playerId: player.id,
+      playerToken: token,
+      state: room.getRoomState(),
+    },
+  };
+}
+
+function dispatchRoomAction(
+  room: GameRoom,
+  playerId: string,
+  msg: ClientMessage,
+  rateState: WsRateState,
+  sendReply: (msg: ServerMessage) => void
+): void {
+  switch (msg.type) {
+    case 'TOGGLE_READY': {
+      room.setPlayerReady(playerId);
+      break;
+    }
+
+    case 'CHANGE_COLOR': {
+      if (!PLAYER_COLORS.includes(msg.requestedColor)) {
+        sendReply({ type: 'ERROR', message: 'Invalid color selection.' });
+        return;
+      }
+      const success = room.changePlayerColor(playerId, msg.requestedColor);
+      if (!success) {
+        sendReply({ type: 'ERROR', message: `Color ${msg.requestedColor} is already chosen.` });
+      }
+      break;
+    }
+
+    case 'ADD_BOT': {
+      if (room.hostId === playerId && room.status === 'WAITING') {
+        if (isActionOnCooldown(rateState, 'ADD_BOT')) {
+          sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+          return;
+        }
+        const added = room.addBot(typeof msg.botName === 'string' ? msg.botName : undefined);
+        if (added) {
+          recordActionCooldown(rateState, 'ADD_BOT');
+        }
+      }
+      break;
+    }
+
+    case 'REMOVE_BOT': {
+      if (room.hostId === playerId && room.status === 'WAITING' && typeof msg.botId === 'string') {
+        if (isActionOnCooldown(rateState, 'REMOVE_BOT')) {
+          sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+          return;
+        }
+        if (room.removeBot(msg.botId)) {
+          recordActionCooldown(rateState, 'REMOVE_BOT');
+        }
+      }
+      break;
+    }
+
+    case 'KICK_PLAYER': {
+      if (typeof msg.playerId !== 'string' || !msg.playerId) {
+        sendReply({ type: 'ERROR', message: 'Invalid target player ID.' });
+        return;
+      }
+      const kickResult = room.kickPlayer(playerId, msg.playerId);
+      if (!kickResult.success) {
+        sendReply({ type: 'ERROR', message: kickResult.error || 'Unable to kick player.' });
+        return;
+      }
+      if (kickResult.ws && kickResult.ws.readyState === WebSocket.OPEN) {
+        if (kickResult.ws.connId) {
+          remoteRateStates.delete(kickResult.ws.connId);
+        }
+        kickResult.ws.send(JSON.stringify({ type: 'ERROR', message: 'You were removed from the room by the host.' }));
+        kickResult.ws.close(4002, 'Kicked by host');
+      }
+      break;
+    }
+
+    case 'START_GAME': {
+      if (room.hostId !== playerId) {
+        sendReply({ type: 'ERROR', message: 'Only the party host can start the game.' });
+        return;
+      }
+      if (room.status === 'IN_PROGRESS') {
+        sendReply({ type: 'ERROR', message: 'Game is already in progress.' });
+        return;
+      }
+      if (room.status === 'WAITING' && Array.from(room.players.values()).some(p => !p.isConnected && !p.isBot)) {
+        sendReply({ type: 'ERROR', message: 'Waiting for disconnected player to reconnect before starting.' });
+        return;
+      }
+      if (isActionOnCooldown(rateState, 'START_GAME')) {
+        sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+        return;
+      }
+
+      if (!room.startGame()) {
+        sendReply({ type: 'ERROR', message: 'Need at least 2 active players to start a game.' });
+        return;
+      }
+      recordActionCooldown(rateState, 'START_GAME');
+      break;
+    }
+
+    case 'RETURN_TO_LOBBY': {
+      if (room.hostId !== playerId) {
+        sendReply({ type: 'ERROR', message: 'Only the party host can return to the lobby.' });
+        return;
+      }
+      if (isActionOnCooldown(rateState, 'RETURN_TO_LOBBY')) {
+        sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+        return;
+      }
+      if (room.returnToLobby(playerId)) {
+        recordActionCooldown(rateState, 'RETURN_TO_LOBBY');
+      }
+      break;
+    }
+
+    case 'PLACE_PIECE': {
+      if (typeof msg.rotation !== 'number' || !Number.isInteger(msg.rotation) || ![0, 90, 180, 270].includes(msg.rotation)) {
+        sendReply({ type: 'MOVE_REJECTED', reason: 'Invalid rotation' });
+        return;
+      }
+      if (
+        typeof msg.originX !== 'number' || !Number.isInteger(msg.originX) ||
+        typeof msg.originY !== 'number' || !Number.isInteger(msg.originY) ||
+        msg.originX < 0 || msg.originX >= 20 ||
+        msg.originY < 0 || msg.originY >= 20
+      ) {
+        sendReply({ type: 'MOVE_REJECTED', reason: 'Coordinates out of bounds' });
+        return;
+      }
+
+      const turnKey = `${room.roomId}:${room.round}:${room.currentTurn}`;
+      if (isTurnActionOnCooldown(rateState, 'PLACE_PIECE', turnKey)) {
+        sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+        return;
+      }
+
+      const safeFlip = msg.flip === true;
+      const safePieceId = typeof msg.pieceId === 'string' ? msg.pieceId : '';
+
+      const res = room.handleMove(
+        playerId,
+        safePieceId as any,
+        msg.rotation,
+        safeFlip,
+        msg.originX,
+        msg.originY
+      );
+
+      if (!res.success) {
+        sendReply({ type: 'MOVE_REJECTED', reason: res.reason || 'Invalid move' });
+      } else {
+        recordTurnActionCooldown(rateState, 'PLACE_PIECE', turnKey);
+      }
+      break;
+    }
+
+    case 'PASS_TURN': {
+      if (room.status !== 'IN_PROGRESS' || room.getColorControllerId(room.currentTurn) !== playerId) {
+        return;
+      }
+      const turnKey = `${room.roomId}:${room.round}:${room.currentTurn}`;
+      if (isTurnActionOnCooldown(rateState, 'PASS_TURN', turnKey)) {
+        sendReply({ type: 'ERROR', message: 'Action too fast — please wait' });
+        return;
+      }
+      room.handlePass(playerId);
+      recordTurnActionCooldown(rateState, 'PASS_TURN', turnKey);
+      break;
+    }
+
+    case 'CHAT': {
+      const sender = room.players.get(playerId);
+      if (sender) {
+        const safeMessage = sanitizeDisplayText(msg.message, 200, '');
+        if (!safeMessage) break;
+
+        room.broadcast({
+          type: 'CHAT_MESSAGE',
+          senderName: sender.name,
+          color: sender.color,
+          message: safeMessage,
+          timestamp: Date.now(),
+        });
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+redisCluster.onMessage((envelope: ClusterEnvelope) => {
+  switch (envelope.kind) {
+    case 'REMOTE_JOIN_REQ': {
+      const room = roomManager.getRoom(envelope.roomId);
+      if (!room) {
+        redisCluster.publishToNode(envelope.replyNodeId, {
+          kind: 'REMOTE_JOIN_RES',
+          requestId: envelope.requestId,
+          connId: envelope.connId,
+          ok: false,
+          roomId: envelope.roomId,
+          errorMessage: { type: 'ERROR', message: `Room "${envelope.roomId}" not found.`, code: 'ROOM_NOT_FOUND' },
+          sentAt: Date.now(),
+        });
+        return;
+      }
+
+      let joinUserId = envelope.userId;
+      if (!joinUserId && typeof envelope.msg.authToken === 'string' && envelope.msg.authToken) {
+        joinUserId = userStore.getUserIdByToken(envelope.msg.authToken) || undefined;
+      }
+
+      const remoteSocket = redisCluster.createRemoteSocket(
+        envelope.replyNodeId,
+        envelope.connId,
+        (closedConnId) => {
+          remoteRateStates.delete(closedConnId);
+        }
+      );
+      const rateState = remoteRateStates.get(envelope.connId) || createRateState();
+      const result = processJoinRoomOnOwner(room, envelope.msg, remoteSocket, rateState, joinUserId);
+
+      if (!result.ok) {
+        redisCluster.publishToNode(envelope.replyNodeId, {
+          kind: 'REMOTE_JOIN_RES',
+          requestId: envelope.requestId,
+          connId: envelope.connId,
+          ok: false,
+          roomId: room.roomId,
+          errorMessage: result.errorMessage,
+          sentAt: Date.now(),
+        });
+        return;
+      }
+
+      remoteRateStates.set(envelope.connId, rateState);
+      redisCluster.publishToNode(envelope.replyNodeId, {
+        kind: 'REMOTE_JOIN_RES',
+        requestId: envelope.requestId,
+        ownerNodeId: redisCluster.selfId,
+        connId: envelope.connId,
+        ok: true,
+        roomId: room.roomId,
+        playerId: result.playerId,
+        playerToken: result.playerToken,
+        stateMessage: result.stateMessage,
+        sentAt: Date.now(),
+      });
+
+      if (!result.isReconnect) {
+        room.broadcastSync();
+      }
+      break;
+    }
+
+    case 'REMOTE_JOIN_RES': {
+      const pending = pendingRemoteJoins.get(envelope.requestId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingRemoteJoins.delete(envelope.requestId);
+      }
+
+      const ownerNodeId = pending?.ownerNodeId || envelope.ownerNodeId;
+      const localConn = localSockets.get(envelope.connId);
+      if (!localConn || localConn.ws.readyState !== WebSocket.OPEN || !pending) {
+        // Client closed or request timed out before join completed — clean up slot on the owner node
+        if (envelope.ok && envelope.playerId && ownerNodeId) {
+          redisCluster.publishToNode(ownerNodeId, {
+            kind: 'REMOTE_LEAVE',
+            connId: envelope.connId,
+            roomId: envelope.roomId,
+            playerId: envelope.playerId,
+            sentAt: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (!envelope.ok) {
+        if (envelope.errorMessage) {
+          localConn.send(envelope.errorMessage);
+        }
+        return;
+      }
+
+      if (!ownerNodeId || !envelope.playerId || !envelope.stateMessage) return;
+
+      localConn.leavePreviousRoom(envelope.roomId);
+      localConn.setRemoteBinding({
+        ownerNodeId,
+        roomId: envelope.roomId,
+        playerId: envelope.playerId,
+      });
+      localConn.clearIdleTimeout();
+      recordActionCooldown(localConn.rateState, 'JOIN_ROOM');
+      localConn.send(envelope.stateMessage);
+      break;
+    }
+
+    case 'REMOTE_CLIENT_MSG': {
+      const room = roomManager.getRoom(envelope.roomId);
+      const player = room?.players.get(envelope.playerId);
+      if (!room || !player || player.ws?.connId !== envelope.connId) return;
+
+      let rateState = remoteRateStates.get(envelope.connId);
+      if (!rateState) {
+        rateState = createRateState();
+        remoteRateStates.set(envelope.connId, rateState);
+      }
+
+      dispatchRoomAction(room, envelope.playerId, envelope.msg, rateState, (reply) => {
+        if (player.ws && player.ws.readyState === WebSocket.OPEN) {
+          player.ws.send(JSON.stringify(reply));
+        }
+      });
+      break;
+    }
+
+    case 'REMOTE_LEAVE': {
+      remoteRateStates.delete(envelope.connId);
+      const room = roomManager.getRoom(envelope.roomId);
+      const player = room?.players.get(envelope.playerId);
+      if (!room || !player || player.ws?.connId !== envelope.connId) return;
+      room.removePlayer(envelope.playerId, true);
+      break;
+    }
+
+    case 'REMOTE_DISCONNECT': {
+      remoteRateStates.delete(envelope.connId);
+      const room = roomManager.getRoom(envelope.roomId);
+      const player = room?.players.get(envelope.playerId);
+      if (!room || !player || player.ws?.connId !== envelope.connId) return;
+      room.removePlayer(envelope.playerId, false);
+      break;
+    }
+
+    case 'REMOTE_SEND': {
+      const localConn = localSockets.get(envelope.connId);
+      if (localConn && localConn.ws.readyState === WebSocket.OPEN) {
+        localConn.ws.send(envelope.payload);
+      }
+      break;
+    }
+
+    case 'REMOTE_CLOSE': {
+      const localConn = localSockets.get(envelope.connId);
+      if (!localConn) return;
+      if (envelope.isReplaced) {
+        (localConn.ws as any).isReplaced = true;
+      }
+      localConn.clearBinding();
+      if (localConn.ws.readyState === WebSocket.OPEN || localConn.ws.readyState === WebSocket.CONNECTING) {
+        localConn.ws.close(envelope.code, envelope.reason);
+      }
+      break;
+    }
+  }
+});
+
 // WebSocket Connection Lifecycle
 wss.on('connection', (ws: WebSocket, req) => {
   customMetrics.recordWsConnection();
+  const connId = crypto.randomBytes(8).toString('hex');
   let currentPlayerId: string | null = null;
   let currentRoomId: string | null = null;
+  let remoteBinding: RemoteBinding | null = null;
 
   // 15-minute idle lobby timeout: disconnect if socket is not in a room for 15 minutes
   const IDLE_SOCKET_TIMEOUT_MS = 15 * 60 * 1000;
@@ -519,7 +987,7 @@ wss.on('connection', (ws: WebSocket, req) => {
     clearIdleTimeout();
     idleTimeout = setTimeout(() => {
       idleTimeout = null;
-      if (!currentRoomId && ws.readyState === WebSocket.OPEN) {
+      if (!currentRoomId && !remoteBinding && ws.readyState === WebSocket.OPEN) {
         console.log('[Security] Terminating idle socket: not in a room for 15 minutes');
         ws.close(1008, 'Timed out: Did not join a room within 15 minutes');
       }
@@ -530,27 +998,32 @@ wss.on('connection', (ws: WebSocket, req) => {
   armIdleTimeout();
 
   // Per-connection rate state
-  const rateState: WsRateState = {
-    msgCount: 0,
-    windowStart: Date.now(),
-    violations: 0,
-    throttledInWindow: false,
-    actionTimestamps: new Map(),
-    turnActionState: new Map(),
-  };
+  const rateState = createRateState();
 
   (ws as any).missedPongs = 0;
   ws.on('pong', () => {
     (ws as any).missedPongs = 0;
   });
 
-  const send = (msg: unknown) => {
+  const send = (msg: ServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
     }
   };
 
   const leavePreviousRoom = (excludeRoomId?: string) => {
+    if (remoteBinding && remoteBinding.roomId !== excludeRoomId) {
+      redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+        kind: 'REMOTE_LEAVE',
+        connId,
+        roomId: remoteBinding.roomId,
+        playerId: remoteBinding.playerId,
+        sentAt: Date.now(),
+      });
+      remoteBinding = null;
+      currentRoomId = null;
+      currentPlayerId = null;
+    }
     if (currentRoomId && currentPlayerId && currentRoomId !== excludeRoomId) {
       const prevRoom = roomManager.getRoom(currentRoomId);
       if (prevRoom) {
@@ -561,7 +1034,36 @@ wss.on('connection', (ws: WebSocket, req) => {
     }
   };
 
-  ws.on('message', (data: string) => {
+  const localConn: LocalConnection = {
+    connId,
+    ws,
+    rateState,
+    send,
+    getRoomId: () => remoteBinding?.roomId || currentRoomId,
+    getPlayerId: () => remoteBinding?.playerId || currentPlayerId,
+    getRemoteBinding: () => remoteBinding,
+    setLocalRoom: (roomId, playerId) => {
+      remoteBinding = null;
+      currentRoomId = roomId;
+      currentPlayerId = playerId;
+    },
+    setRemoteBinding: (binding) => {
+      remoteBinding = binding;
+      currentRoomId = binding.roomId;
+      currentPlayerId = binding.playerId;
+    },
+    clearBinding: () => {
+      remoteBinding = null;
+      currentRoomId = null;
+      currentPlayerId = null;
+    },
+    leavePreviousRoom,
+    clearIdleTimeout,
+    armIdleTimeout,
+  };
+  localSockets.set(connId, localConn);
+
+  ws.on('message', async (data: string) => {
     customMetrics.recordWsMessage();
     try {
       const msg: ClientMessage = JSON.parse(data.toString());
@@ -593,7 +1095,11 @@ wss.on('connection', (ws: WebSocket, req) => {
           }
 
           leavePreviousRoom();
-          const room = roomManager.createRoom();
+          const room = await roomManager.createRoomAsync();
+          if (ws.readyState !== WebSocket.OPEN) {
+            roomManager.removeRoom(room.roomId);
+            return;
+          }
 
           // Resolve authenticated user from optional authToken
           let userId: string | undefined;
@@ -612,8 +1118,7 @@ wss.on('connection', (ws: WebSocket, req) => {
             userStore.recordGame(roomId, results);
           };
 
-          currentPlayerId = player.id;
-          currentRoomId = room.roomId;
+          localConn.setLocalRoom(room.roomId, player.id);
           clearIdleTimeout();
           recordActionCooldown(rateState, 'CREATE_ROOM');
 
@@ -632,11 +1137,8 @@ wss.on('connection', (ws: WebSocket, req) => {
             send({ type: 'ERROR', message: 'Invalid room code.', code: 'ROOM_NOT_FOUND' });
             return;
           }
-          const room = roomManager.getRoom(msg.roomId.trim());
-          if (!room) {
-            send({ type: 'ERROR', message: `Room "${msg.roomId}" not found.`, code: 'ROOM_NOT_FOUND' });
-            return;
-          }
+          const normalizedRoomCode = msg.roomId.trim().toUpperCase();
+          const room = roomManager.getRoom(normalizedRoomCode);
 
           // Resolve authenticated user from optional authToken
           let joinUserId: string | undefined;
@@ -644,298 +1146,112 @@ wss.on('connection', (ws: WebSocket, req) => {
             joinUserId = userStore.getUserIdByToken(msg.authToken) || undefined;
           }
 
-          // Ensure game-end callback is wired up
-          if (!room.onGameEnd) {
-            room.onGameEnd = (roomId, results) => {
-              userStore.recordGame(roomId, results);
-            };
-          }
+          if (!room) {
+            if (redisCluster.isReady()) {
+              const ownerNodeId = await redisCluster.getRoomOwner(normalizedRoomCode);
+              if (ws.readyState !== WebSocket.OPEN) return;
 
-          // Check authenticated session token when reconnecting to an existing player slot
-          if (typeof msg.existingPlayerId === 'string' && msg.existingPlayerId) {
-            if (!room.players.has(msg.existingPlayerId)) {
-              send({ type: 'ERROR', message: 'Session expired. Room slot no longer exists.', code: 'ROOM_NOT_FOUND' });
-              return;
-            }
-            const session = typeof msg.playerToken === 'string' ? roomManager.getSession(msg.playerToken) : undefined;
-            if (!session || session.roomId !== room.roomId || session.playerId !== msg.existingPlayerId) {
-              send({ type: 'ERROR', message: 'Invalid reconnect token.', code: 'ROOM_NOT_FOUND' });
-              return;
-            }
-            if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
-              send({ type: 'ERROR', message: 'Action too fast — please wait' });
-              return;
+              if (ownerNodeId && ownerNodeId !== redisCluster.selfId) {
+                if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
+                  send({ type: 'ERROR', message: 'Action too fast — please wait' });
+                  return;
+                }
+
+                const requestId = `jr_${crypto.randomBytes(8).toString('hex')}`;
+                const timer = setTimeout(() => {
+                  pendingRemoteJoins.delete(requestId);
+                  if (ws.readyState === WebSocket.OPEN) {
+                    send({ type: 'ERROR', message: 'Room server timed out while joining.' });
+                  }
+                }, REMOTE_JOIN_TIMEOUT_MS);
+                if (timer.unref) timer.unref();
+
+                pendingRemoteJoins.set(requestId, { connId, ownerNodeId, timer });
+                redisCluster.publishToNode(ownerNodeId, {
+                  kind: 'REMOTE_JOIN_REQ',
+                  requestId,
+                  replyNodeId: redisCluster.selfId,
+                  connId,
+                  roomId: normalizedRoomCode,
+                  msg: { ...msg, roomId: normalizedRoomCode },
+                  userId: joinUserId,
+                  sentAt: Date.now(),
+                });
+                return;
+              }
             }
 
-            leavePreviousRoom(room.roomId);
-            const reconnected = room.reconnectPlayer(msg.existingPlayerId, ws);
-            if (!reconnected) {
-              send({ type: 'ERROR', message: 'Cannot rejoin after forfeiting this match.', code: 'ROOM_NOT_FOUND' });
-              return;
-            }
-
-            currentPlayerId = msg.existingPlayerId;
-            currentRoomId = room.roomId;
-            clearIdleTimeout();
-            recordActionCooldown(rateState, 'JOIN_ROOM');
-            send({
-              type: 'ROOM_JOINED',
-              roomId: room.roomId,
-              playerId: msg.existingPlayerId,
-              playerToken: msg.playerToken!,
-              state: room.getRoomState()
-            });
+            send({ type: 'ERROR', message: `Room "${msg.roomId}" not found.`, code: 'ROOM_NOT_FOUND' });
             return;
           }
 
-          if (room.status !== 'WAITING') {
-            send({ type: 'ERROR', message: 'Game has already started.' });
-            return;
-          }
-
-          if (room.getPlayerCount() >= 4) {
-            send({ type: 'ERROR', message: 'Room is already full (max 4 players).' });
-            return;
-          }
-
-          if (joinUserId && Array.from(room.players.values()).some(p => p.userId === joinUserId)) {
-            send({ type: 'ERROR', message: 'You are already in this room.' });
-            return;
-          }
-
-          if (isActionOnCooldown(rateState, 'JOIN_ROOM')) {
-            send({ type: 'ERROR', message: 'Action too fast — please wait' });
+          const joinResult = processJoinRoomOnOwner(room, msg, ws, rateState, joinUserId);
+          if (!joinResult.ok) {
+            send(joinResult.errorMessage);
             return;
           }
 
           leavePreviousRoom(room.roomId);
-          const safeJoinName = typeof msg.playerName === 'string' ? msg.playerName : 'Player';
-          const safeJoinSeed = typeof msg.avatarSeed === 'string' ? msg.avatarSeed : undefined;
-          const player = room.addPlayer(safeJoinName, false, safeJoinSeed, ws, joinUserId);
-          const token = `tok_${crypto.randomBytes(16).toString('hex')}`;
-          roomManager.registerSession(token, room.roomId, player.id);
-
-          currentPlayerId = player.id;
-          currentRoomId = room.roomId;
+          localConn.setLocalRoom(room.roomId, joinResult.playerId);
           clearIdleTimeout();
-          recordActionCooldown(rateState, 'JOIN_ROOM');
-
-          send({
-            type: 'ROOM_JOINED',
-            roomId: room.roomId,
-            playerId: player.id,
-            playerToken: token,
-            state: room.getRoomState()
-          });
-
-          room.broadcastSync();
+          send(joinResult.stateMessage);
+          if (!joinResult.isReconnect) {
+            room.broadcastSync();
+          }
           break;
         }
 
         case 'LEAVE_ROOM': {
+          if (remoteBinding && typeof msg.roomId === 'string' && msg.roomId.trim().toUpperCase() === remoteBinding.roomId) {
+            redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+              kind: 'REMOTE_LEAVE',
+              connId,
+              roomId: remoteBinding.roomId,
+              playerId: remoteBinding.playerId,
+              sentAt: Date.now(),
+            });
+            localConn.clearBinding();
+            armIdleTimeout();
+            break;
+          }
+
           const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
           if (room && currentPlayerId && room.roomId === currentRoomId) {
             room.removePlayer(currentPlayerId, true);
-            currentPlayerId = null;
-            currentRoomId = null;
+            localConn.clearBinding();
             armIdleTimeout();
           }
           break;
         }
 
-        case 'TOGGLE_READY': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (room && currentPlayerId && room.roomId === currentRoomId) {
-            room.setPlayerReady(currentPlayerId);
-          }
-          break;
-        }
-
-        case 'CHANGE_COLOR': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (room && currentPlayerId && room.roomId === currentRoomId) {
-            if (!PLAYER_COLORS.includes(msg.requestedColor)) {
-              send({ type: 'ERROR', message: 'Invalid color selection.' });
-              return;
-            }
-            const success = room.changePlayerColor(currentPlayerId, msg.requestedColor);
-            if (!success) {
-              send({ type: 'ERROR', message: `Color ${msg.requestedColor} is already chosen.` });
-            }
-          }
-          break;
-        }
-
-        case 'ADD_BOT': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (room && room.roomId === currentRoomId && room.hostId === currentPlayerId && room.status === 'WAITING') {
-            if (isActionOnCooldown(rateState, 'ADD_BOT')) {
-              send({ type: 'ERROR', message: 'Action too fast — please wait' });
-              return;
-            }
-            const added = room.addBot(typeof msg.botName === 'string' ? msg.botName : undefined);
-            if (added) {
-              recordActionCooldown(rateState, 'ADD_BOT');
-            }
-          }
-          break;
-        }
-
-        case 'REMOVE_BOT': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (room && room.roomId === currentRoomId && room.hostId === currentPlayerId && room.status === 'WAITING' && typeof msg.botId === 'string') {
-            if (isActionOnCooldown(rateState, 'REMOVE_BOT')) {
-              send({ type: 'ERROR', message: 'Action too fast — please wait' });
-              return;
-            }
-            if (room.removeBot(msg.botId)) {
-              recordActionCooldown(rateState, 'REMOVE_BOT');
-            }
-          }
-          break;
-        }
-
-        case 'KICK_PLAYER': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
-          if (typeof msg.playerId !== 'string' || !msg.playerId) {
-            send({ type: 'ERROR', message: 'Invalid target player ID.' });
-            return;
-          }
-          const kickResult = room.kickPlayer(currentPlayerId, msg.playerId);
-          if (!kickResult.success) {
-            send({ type: 'ERROR', message: kickResult.error || 'Unable to kick player.' });
-            return;
-          }
-          if (kickResult.ws && kickResult.ws.readyState === WebSocket.OPEN) {
-            kickResult.ws.send(JSON.stringify({ type: 'ERROR', message: 'You were removed from the room by the host.' }));
-            kickResult.ws.close(4002, 'Kicked by host');
-          }
-          break;
-        }
-
-        case 'START_GAME': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
-          if (room.hostId !== currentPlayerId) {
-            send({ type: 'ERROR', message: 'Only the party host can start the game.' });
-            return;
-          }
-          if (room.status === 'IN_PROGRESS') {
-            send({ type: 'ERROR', message: 'Game is already in progress.' });
-            return;
-          }
-          if (room.status === 'WAITING' && Array.from(room.players.values()).some(p => !p.isConnected && !p.isBot)) {
-            send({ type: 'ERROR', message: 'Waiting for disconnected player to reconnect before starting.' });
-            return;
-          }
-          if (isActionOnCooldown(rateState, 'START_GAME')) {
-            send({ type: 'ERROR', message: 'Action too fast — please wait' });
-            return;
-          }
-
-          if (!room.startGame()) {
-            send({ type: 'ERROR', message: 'Need at least 2 active players to start a game.' });
-            return;
-          }
-          recordActionCooldown(rateState, 'START_GAME');
-          break;
-        }
-
-        case 'RETURN_TO_LOBBY': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
-          if (room.hostId !== currentPlayerId) {
-            send({ type: 'ERROR', message: 'Only the party host can return to the lobby.' });
-            return;
-          }
-          if (isActionOnCooldown(rateState, 'RETURN_TO_LOBBY')) {
-            send({ type: 'ERROR', message: 'Action too fast — please wait' });
-            return;
-          }
-          if (room.returnToLobby(currentPlayerId)) {
-            recordActionCooldown(rateState, 'RETURN_TO_LOBBY');
-          }
-          break;
-        }
-
-        case 'PLACE_PIECE': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
-
-          if (typeof msg.rotation !== 'number' || !Number.isInteger(msg.rotation) || ![0, 90, 180, 270].includes(msg.rotation)) {
-            send({ type: 'MOVE_REJECTED', reason: 'Invalid rotation' });
-            return;
-          }
-          if (
-            typeof msg.originX !== 'number' || !Number.isInteger(msg.originX) ||
-            typeof msg.originY !== 'number' || !Number.isInteger(msg.originY) ||
-            msg.originX < 0 || msg.originX >= 20 ||
-            msg.originY < 0 || msg.originY >= 20
-          ) {
-            send({ type: 'MOVE_REJECTED', reason: 'Coordinates out of bounds' });
-            return;
-          }
-
-          const turnKey = `${room.roomId}:${room.round}:${room.currentTurn}`;
-          if (isTurnActionOnCooldown(rateState, 'PLACE_PIECE', turnKey)) {
-            send({ type: 'ERROR', message: 'Action too fast — please wait' });
-            return;
-          }
-
-          const safeFlip = msg.flip === true;
-          const safePieceId = typeof msg.pieceId === 'string' ? msg.pieceId : '';
-
-          const res = room.handleMove(
-            currentPlayerId,
-            safePieceId as any,
-            msg.rotation,
-            safeFlip,
-            msg.originX,
-            msg.originY
-          );
-
-          if (!res.success) {
-            send({ type: 'MOVE_REJECTED', reason: res.reason || 'Invalid move' });
-          } else {
-            recordTurnActionCooldown(rateState, 'PLACE_PIECE', turnKey);
-          }
-          break;
-        }
-
-        case 'PASS_TURN': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
-          if (room.status !== 'IN_PROGRESS' || room.getColorControllerId(room.currentTurn) !== currentPlayerId) {
-            return;
-          }
-          const turnKey = `${room.roomId}:${room.round}:${room.currentTurn}`;
-          if (isTurnActionOnCooldown(rateState, 'PASS_TURN', turnKey)) {
-            send({ type: 'ERROR', message: 'Action too fast — please wait' });
-            return;
-          }
-          room.handlePass(currentPlayerId);
-          recordTurnActionCooldown(rateState, 'PASS_TURN', turnKey);
-          break;
-        }
-
+        case 'TOGGLE_READY':
+        case 'CHANGE_COLOR':
+        case 'ADD_BOT':
+        case 'REMOVE_BOT':
+        case 'KICK_PLAYER':
+        case 'START_GAME':
+        case 'RETURN_TO_LOBBY':
+        case 'PLACE_PIECE':
+        case 'PASS_TURN':
         case 'CHAT': {
-          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
-          if (room && currentPlayerId && room.roomId === currentRoomId) {
-            const sender = room.players.get(currentPlayerId);
-            if (sender) {
-              const safeMessage = sanitizeDisplayText(msg.message, 200, '');
-              if (!safeMessage) break; // reject empty after sanitization
-
-              room.broadcast({
-                type: 'CHAT_MESSAGE',
-                senderName: sender.name,
-                color: sender.color,
-                message: safeMessage,
-                timestamp: Date.now()
+          if (remoteBinding) {
+            const targetRoomId = typeof msg.roomId === 'string' ? msg.roomId.trim().toUpperCase() : '';
+            if (targetRoomId && targetRoomId === remoteBinding.roomId) {
+              redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+                kind: 'REMOTE_CLIENT_MSG',
+                connId,
+                roomId: remoteBinding.roomId,
+                playerId: remoteBinding.playerId,
+                msg,
+                sentAt: Date.now(),
               });
             }
+            break;
           }
+
+          const room = typeof msg.roomId === 'string' ? roomManager.getRoom(msg.roomId) : undefined;
+          if (!room || !currentPlayerId || room.roomId !== currentRoomId) return;
+          dispatchRoomAction(room, currentPlayerId, msg, rateState, send);
           break;
         }
 
@@ -959,10 +1275,31 @@ wss.on('connection', (ws: WebSocket, req) => {
 
   ws.on('close', (code: number) => {
     clearIdleTimeout();
+    localSockets.delete(connId);
+    for (const [reqId, pending] of pendingRemoteJoins.entries()) {
+      if (pending.connId === connId) {
+        clearTimeout(pending.timer);
+        pendingRemoteJoins.delete(reqId);
+      }
+    }
+
     customMetrics.recordWsDisconnection();
     customMetrics.recordWsDisconnect(code || 1000);
     if ((ws as any).isReplaced) {
       console.log(`[Server] Socket replaced for player ${currentPlayerId}, skipping disconnect`);
+      return;
+    }
+    if (remoteBinding) {
+      redisCluster.publishToNode(remoteBinding.ownerNodeId, {
+        kind: 'REMOTE_DISCONNECT',
+        connId,
+        roomId: remoteBinding.roomId,
+        playerId: remoteBinding.playerId,
+        sentAt: Date.now(),
+      });
+      remoteBinding = null;
+      currentRoomId = null;
+      currentPlayerId = null;
       return;
     }
     if (currentRoomId && currentPlayerId) {
@@ -992,11 +1329,63 @@ const heartbeatInterval = setInterval(() => {
   });
 }, 15000);
 
+// Detect crashed room-owning nodes for sockets proxied from this instance
+const ownerLivenessInterval = setInterval(async () => {
+  if (!redisCluster.isReady()) return;
+
+  const ownerCache = new Map<string, boolean>();
+  for (const localConn of localSockets.values()) {
+    const binding = localConn.getRemoteBinding();
+    if (!binding) continue;
+
+    let alive = ownerCache.get(binding.ownerNodeId);
+    if (alive === undefined) {
+      alive = await redisCluster.isNodeAlive(binding.ownerNodeId);
+      ownerCache.set(binding.ownerNodeId, alive);
+    }
+
+    if (!alive) {
+      localConn.clearBinding();
+      localConn.armIdleTimeout();
+      localConn.send({
+        type: 'ERROR',
+        message: 'Game room server became unavailable.',
+        code: 'ROOM_NOT_FOUND',
+      });
+    }
+  }
+}, 10000);
+if (ownerLivenessInterval.unref) ownerLivenessInterval.unref();
+
 wss.on('close', () => {
   clearInterval(heartbeatInterval);
+  clearInterval(ownerLivenessInterval);
 });
 
+let shuttingDown = false;
+async function gracefulShutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+
+  clearInterval(heartbeatInterval);
+  clearInterval(ownerLivenessInterval);
+  attemptTracker.destroy();
+  roomManager.shutdown();
+  await redisCluster.shutdown();
+
+  wss.close();
+  server.close(() => {
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(0), 2000).unref();
+}
+
+process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+
 const PORT = Number(process.env.PORT) || 3001;
+await redisCluster.start();
 // Listen on 0.0.0.0 so devices on local Wi-Fi can connect
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`🎮 Blokus Game Server running on port ${PORT} (0.0.0.0)`);

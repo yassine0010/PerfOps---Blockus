@@ -66,9 +66,15 @@ npm run k6:smoke
 npm run k6:run
 ```
 
-#### 🔥 High-Concurrency Stress Test (25 VUs / 100 concurrent players, 2 minutes)
+####🔥 High-Concurrency Stress Test (25 VUs / 100 concurrent players, 2 minutes)
 ```bash
 npm run k6:stress
+```
+
+#### 🔀 Cross-Node 2-Player Relay Test (Host + Joiner through Nginx `least_conn`)
+```bash
+# Requires k6 with k6/websockets + Redis active across :3001 and :3002
+k6 run -e HTTP_PROTOCOL=https -e WS_HOST=blokus.example.com load-test/dist/k6-cross-node.js
 ```
 
 ---
@@ -80,6 +86,10 @@ You can override runtime parameters using the `-e` flag in k6:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `WS_HOST` | `localhost:3001` | Server host and port |
+| `HTTP_HOST` | `WS_HOST` | HTTP host/port for API & beacon endpoints |
+| `HTTP_PROTOCOL` | `http` | `http` or `https` |
+| `WS_PROTOCOL` | `ws` (`wss` when `HTTP_PROTOCOL=https`) | `ws` or `wss` |
+| `PROFILER_TOKEN` | `""` | Optional Bearer token for `/api/debug/profile/*` when `PROFILE=true` |
 | `TARGET_VUS` | `10` | Peak number of concurrent game rooms |
 | `THINK_DELAY_SEC` | `0.6` | Think time before submitting move (seconds, min 0.55s) |
 | `RAMP_UP` | `20s` | Ramp-up stage duration |
@@ -118,6 +128,7 @@ k6 run -e THINK_DELAY_SEC=0.55 load-test/dist/k6-blokus-workload.js
 
 ## 📂 Source Code Structure
 
-- **`k6/k6-blokus-workload.ts`**: Main k6 scenario source using `k6/ws` and the shared game engine validator.
-- **`build-k6.ts`**: Bundler script that uses local `esbuild` to compile TypeScript and shared rules into `dist/`.
-- **`dist/k6-blokus-workload.js`**: Pre-compiled, zero-dependency bundle ready for the `k6` CLI.
+- **`k6/k6-blokus-workload.ts`**: Main k6 scenario source using `k6/ws`, HTTP SLI-1/SLI-6 checks, and the shared game engine validator.
+- **`k6/k6-cross-node.ts`**: Multi-connection `k6/websockets` scenario testing cross-instance `CREATE_ROOM` + `JOIN_ROOM` + 2P match play behind Nginx `least_conn` + Redis Pub/Sub.
+- **`build-k6.ts`**: Bundler script that uses local `esbuild` to compile TypeScript tests and shared rules into `dist/`.
+- **`dist/`**: Pre-compiled, zero-dependency bundles ready for the `k6` CLI.

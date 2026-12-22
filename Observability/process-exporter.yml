@@ -19,7 +19,11 @@ process_names:
     comm:
       - node
 
-  # Observability & Security services
+  # Observability, Cache & Security services
+  - name: "redis"
+    comm:
+      - redis-server
+
   - name: "prometheus"
     comm:
       - prometheus

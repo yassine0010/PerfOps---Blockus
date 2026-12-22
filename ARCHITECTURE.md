@@ -66,7 +66,7 @@ graph TD
 - **Key Modules:**
   - **HTTP API Router:** Serves `/health`, `/metrics`, `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/profile/:id`, `/api/leaderboard`, client SLI beacons (`/api/metrics/*`), and localhost/token-guarded V8 CPU profiling (`/api/debug/profile/*`).
   - **WebSocket Dispatcher:** Routes incoming JSON actions (`CREATE_ROOM`, `JOIN_ROOM`, `LEAVE_ROOM`, `TOGGLE_READY`, `CHANGE_COLOR`, `ADD_BOT`, `REMOVE_BOT`, `KICK_PLAYER`, `START_GAME`, `RETURN_TO_LOBBY`, `PLACE_PIECE`, `PASS_TURN`, `CHAT`, `PING`).
-  - **In-Memory Room Manager (`roomManager.ts`):** Tracks live rooms by short join codes with zero database read overhead per move.
+  - **In-Memory Room Manager & Redis Relay (`roomManager.ts`, `redisCluster.ts`):** Tracks live rooms by short join codes in server RAM with optional Redis room-ownership registry and cross-node Pub/Sub relay (`REDIS_URL`).
   - **Authoritative Game Loop (`gameRoom.ts`):** Validates moves, runs countdown timers, and executes bot decisions.
 
 ### 2.3 Shared Engine (`/shared`)
@@ -96,7 +96,8 @@ graph TD
 | **Node.js** | `>=18` | JavaScript runtime environment |
 | **Express** | `4.21` | HTTP web server for REST endpoints and middleware |
 | **ws** | `8.18` | High-throughput, lightweight RFC-compliant WebSocket server |
-| **better-sqlite3** | `13.0` | Ultra-fast synchronous SQLite driver for reliable persistence |
+| **better-sqlite3** | `13.0` | Ultra-fast synchronous SQLite driver (`WAL` + `busy_timeout`) for reliable persistence |
+| **ioredis** | `5.4` | Optional Redis room-ownership registry, Pub/Sub relay, and atomic SLI-1 coordination |
 | **prom-client** | `15.1` | Prometheus metrics collection (`/metrics`) for system observability |
 | **tsx** | `4.19` | Native TypeScript daemon with instant live-reload for backend development |
 

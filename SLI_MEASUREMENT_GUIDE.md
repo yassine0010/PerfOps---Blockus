@@ -28,19 +28,20 @@ The percentage of primary player actions (Host Room, Join Room, Login, Register,
 - `client/src/hooks/useGameSocket.ts` — Triggers `joinMetrics.start('host')` and `joinMetrics.start('join')`.
 - `client/src/components/LeaderboardScreen.tsx` — Triggers `startAction('leaderboard')`.
 - `client/src/components/ProfileScreen.tsx` — Triggers `startAction('profile')`.
-- `server/src/server.ts` — Endpoints `POST /api/metrics/attempt-start` and `POST /api/metrics/attempt-finish`, armed with a 15-second watchdog timer.
+- `server/src/server.ts` & `server/src/sliAttemptTracker.ts` — Endpoints `POST /api/metrics/attempt-start` and `POST /api/metrics/attempt-finish`, armed with a 15-second watchdog timer (and atomic Redis `GETDEL` claim when `REDIS_URL` is set so multi-instance `least_conn` splits never double-count).
 
 ### Code Logic & Measurement Flow
 1. **Action Start (Client):**
    - In `joinMetrics.ts`, `generateAttemptId()` generates a unique ID (e.g. `host_1791234_abc123`).
    - The browser immediately sends an asynchronous beacon to `POST /api/metrics/attempt-start` using `navigator.sendBeacon` (fallback: `fetch` with `keepalive: true`).
 2. **Watchdog Timer (Server):**
-   - `server.ts` stores the attempt in an in-memory `pendingAttempts` map and starts a **15-second watchdog timer**.
+   - `sliAttemptTracker.ts` stores the attempt in `pendingAttempts` (and `SET blokus:sli1:attempt:<id>` in Redis when `REDIS_URL` is configured) and starts a **15-second watchdog timer**.
 3. **Action Completion (Client):**
-   - **Success:** When the room appears or API returns HTTP 200, the client calls `attempt-finish` with `{ outcome: 'success' }`. The server clears the watchdog and increments `appCounters.attempts++` and `appCounters.success++`.
-   - **Failure:** On 5xx errors or network socket close, the client sends `{ outcome: 'failure' }`. The server clears the watchdog and increments `appCounters.attempts++` only.
+   - On `attempt-finish`, the server atomically claims the attempt (`GETDEL` in Redis when enabled, or local `pendingAttempts` lookup) so each attempt is counted at most once even if `attempt-start` and `attempt-finish` hit different backend instances.
+   - **Success:** When the room appears or API returns HTTP 200, the client calls `attempt-finish` with `{ outcome: 'success' }`. The server clears the watchdog and increments `attempts++` and `success++`.
+   - **Failure:** On 5xx errors or network socket close, the client sends `{ outcome: 'failure' }`. The server clears the watchdog and increments `attempts++` only.
    - **Excluded (User Typos):** If the user enters a bad password, non-existent room code, or 404 profile, the client sends `{ outcome: 'excluded' }`. The server clears the watchdog without incrementing attempts or successes.
-   - **Tab Closed / Frozen:** If the user closes the tab before receiving a response, or the connection freezes, no completion beacon arrives. The server's 15s watchdog timer expires and automatically records a **failure** (`appCounters.attempts++`).
+   - **Tab Closed / Frozen:** If the user closes the tab before receiving a response, or the connection freezes, no completion beacon arrives. The server's 15s watchdog timer expires, claims the still-pending attempt, and automatically records a **failure** (`attempts++`).
 5. **Offline Beacon Queueing (`client/src/utils/joinMetrics.ts`):**
    - If the browser is offline (`!navigator.onLine`) or `sendBeacon`/`fetch` fails due to network outage, beacons are buffered into a persistent `localStorage` FIFO queue (`blokus_offline_beacons_queue`, capped at 50 entries).
    - Upon reconnection (window `online` event or subsequent app activity), `flushOfflineQueue()` replays the queued beacons in order to `/api/metrics/attempt-start` and `/api/metrics/attempt-finish`, ensuring network-severed attempts and failures are reliably accounted for.

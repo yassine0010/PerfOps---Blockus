@@ -65,8 +65,9 @@ fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db = new Database(DB_PATH);
 
-// Enable WAL mode for better concurrent read performance
+// Enable WAL mode for better concurrent read performance and wait up to 5s on cross-process write locks
 db.pragma('journal_mode = WAL');
+db.pragma('busy_timeout = 5000');
 db.pragma('foreign_keys = ON');
 
 // ─── Schema Migration ───────────────────────────────────────
