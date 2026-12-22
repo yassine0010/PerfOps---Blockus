@@ -111,7 +111,9 @@ PerfOps - Blockus/
 │   ├── sliMetrics.test.ts           # SLI cumulative histograms & counters tests
 │   ├── sliAttemptTracker.test.ts    # SLI-1 local & cross-instance GETDEL tracker tests
 │   ├── remoteRoomSocket.test.ts     # RemoteRoomSocket relay & close semantics tests
-│   └── apiConfig.test.ts            # Same-origin / WS URL resolution tests
+│   ├── profiler.test.ts             # V8 CPU profiler status, validation & capture tests
+│   ├── joinMetrics.test.ts          # Client SLI beacons & localStorage offline queue tests
+│   └── apiConfig.test.ts            # Same-origin / WS URL resolution & overrides tests
 │
 └── load-test/                       # k6 Load Testing Suite
     ├── k6/

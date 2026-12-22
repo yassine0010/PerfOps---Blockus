@@ -6,31 +6,48 @@
 
 const SAME_ORIGIN_PORTS = new Set(['', '80', '443', '3000']);
 
+export interface WindowLocationLike {
+  protocol: string;
+  host: string;
+  hostname: string;
+  port: string;
+}
+
+function normalizeConfiguredBase(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed.replace(/\/+$/, '') : null;
+}
+
 function getConfiguredBase(): string | null {
   const raw =
     typeof import.meta !== 'undefined'
       ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE
       : undefined;
-  const trimmed = raw?.trim();
-  return trimmed ? trimmed.replace(/\/+$/, '') : null;
+  return normalizeConfiguredBase(raw);
 }
 
-export function getApiBase(): string {
-  const configured = getConfiguredBase();
+export function resolveApiBase(
+  configuredBase: string | null | undefined,
+  location?: WindowLocationLike
+): string {
+  const configured = normalizeConfiguredBase(configuredBase);
   if (configured) {
     return configured;
   }
-  if (typeof window === 'undefined') {
+  if (!location) {
     return 'http://localhost:3001';
   }
-  if (SAME_ORIGIN_PORTS.has(window.location.port)) {
+  if (SAME_ORIGIN_PORTS.has(location.port)) {
     return '';
   }
-  return `${window.location.protocol}//${window.location.hostname}:3001`;
+  return `${location.protocol}//${location.hostname}:3001`;
 }
 
-export function getWsUrl(): string {
-  const configured = getConfiguredBase();
+export function resolveWsUrl(
+  configuredBase: string | null | undefined,
+  location?: WindowLocationLike
+): string {
+  const configured = normalizeConfiguredBase(configuredBase);
   if (configured) {
     if (/^https?:\/\//i.test(configured)) {
       return `${configured.replace(/^http/i, 'ws')}/ws`;
@@ -39,12 +56,26 @@ export function getWsUrl(): string {
       return `${configured}/ws`;
     }
   }
-  if (typeof window === 'undefined') {
+  if (!location) {
     return 'ws://localhost:3001/ws';
   }
-  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  if (SAME_ORIGIN_PORTS.has(window.location.port)) {
-    return `${wsProto}//${window.location.host}/ws`;
+  const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  if (SAME_ORIGIN_PORTS.has(location.port)) {
+    return `${wsProto}//${location.host}/ws`;
   }
-  return `${wsProto}//${window.location.hostname}:3001/ws`;
+  return `${wsProto}//${location.hostname}:3001/ws`;
+}
+
+export function getApiBase(): string {
+  return resolveApiBase(
+    getConfiguredBase(),
+    typeof window !== 'undefined' ? window.location : undefined
+  );
+}
+
+export function getWsUrl(): string {
+  return resolveWsUrl(
+    getConfiguredBase(),
+    typeof window !== 'undefined' ? window.location : undefined
+  );
 }

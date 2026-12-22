@@ -36,10 +36,12 @@ export class SliAttemptTracker {
   private readonly pendingAttempts = new Map<string, PendingAttempt>();
   private readonly recentlyTimedOut = new Set<string>();
   private readonly timeoutMs: number;
+  private readonly maxPendingAttempts: number;
   private readonly store?: AttemptStore;
 
-  constructor(options?: { timeoutMs?: number; store?: AttemptStore }) {
+  constructor(options?: { timeoutMs?: number; maxPendingAttempts?: number; store?: AttemptStore }) {
     this.timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.maxPendingAttempts = Math.max(1, options?.maxPendingAttempts ?? MAX_PENDING_ATTEMPTS);
     this.store = options?.store;
   }
 
@@ -62,7 +64,7 @@ export class SliAttemptTracker {
   }
 
   public async startAttempt(attemptId: string, action: string): Promise<void> {
-    if (this.pendingAttempts.size >= MAX_PENDING_ATTEMPTS) {
+    if (this.pendingAttempts.size >= this.maxPendingAttempts) {
       const firstKey = this.pendingAttempts.keys().next().value;
       if (firstKey) {
         const old = this.pendingAttempts.get(firstKey);

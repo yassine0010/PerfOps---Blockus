@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { getApiBase, getWsUrl } from '../client/src/utils/apiConfig.ts';
+import { getApiBase, getWsUrl, resolveApiBase, resolveWsUrl } from '../client/src/utils/apiConfig.ts';
 
 const originalWindow = (globalThis as { window?: unknown }).window;
 
@@ -39,5 +39,13 @@ describe('client/utils/apiConfig', () => {
     };
     assert.equal(getApiBase(), 'http://192.168.1.20:3001');
     assert.equal(getWsUrl(), 'ws://192.168.1.20:3001/ws');
+  });
+
+  it('honors explicit VITE_API_BASE overrides with trailing slashes and protocol upgrades', () => {
+    const loc = { protocol: 'http:', host: 'localhost:3000', hostname: 'localhost', port: '3000' };
+    assert.equal(resolveApiBase(' https://api.blokus.test/// ', loc), 'https://api.blokus.test');
+    assert.equal(resolveWsUrl('https://api.blokus.test/', loc), 'wss://api.blokus.test/ws');
+    assert.equal(resolveWsUrl('http://10.0.0.5:3001/', loc), 'ws://10.0.0.5:3001/ws');
+    assert.equal(resolveWsUrl('wss://ws.blokus.test///', loc), 'wss://ws.blokus.test/ws');
   });
 });

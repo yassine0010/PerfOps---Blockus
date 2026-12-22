@@ -14,7 +14,7 @@
 //    No matching result arrives for that attempt. The backend's 15s watchdog timer
 //    expires and automatically counts it as a failure.
 
-import { getApiBase } from './apiConfig';
+import { getApiBase } from './apiConfig.ts';
 
 const API_BASE = () => getApiBase();
 const JOIN_TIMEOUT_MS = 15000;

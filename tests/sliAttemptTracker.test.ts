@@ -108,4 +108,55 @@ describe('server/sliAttemptTracker (cross-instance store)', () => {
       nodeB.destroy();
     }
   });
+
+  it('evicts oldest pending attempt at cap, resets duplicate timers, and handles batch outcomes', async () => {
+    const tracker = new SliAttemptTracker({ timeoutMs: 40, maxPendingAttempts: 2 });
+    try {
+      await tracker.startAttempt('old_1', 'join');
+      await tracker.startAttempt('keep_1', 'join');
+      // Starting 3rd attempt evicts old_1 before its timer can fire
+      await tracker.startAttempt('keep_2', 'join');
+
+      // Re-arm keep_1; finishing both keeps counters clean
+      await tracker.startAttempt('keep_1', 'join');
+      await tracker.finishAttempt('keep_1', 'success');
+      await tracker.finishAttempt('keep_2', 'failure');
+
+      tracker.recordBatchOutcomes(['success', 'failure', 'success']);
+
+      await delay(60);
+      assert.deepEqual(tracker.counters, { attempts: 5, success: 3 });
+    } finally {
+      tracker.destroy();
+    }
+  });
+
+  it('falls back gracefully to local mode when Redis store throws transient errors', async () => {
+    const failingStore: AttemptStore = {
+      isActive: () => true,
+      markPending: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      claimPending: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      markTimedOut: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+      consumeTimedOut: async () => {
+        throw new Error('ECONNREFUSED');
+      },
+    };
+    const tracker = new SliAttemptTracker({ timeoutMs: 30, store: failingStore });
+    const origErr = console.error;
+    console.error = () => {};
+    try {
+      await tracker.startAttempt('err_1', 'login');
+      await tracker.finishAttempt('err_1', 'success');
+      assert.deepEqual(tracker.counters, { attempts: 1, success: 1 });
+    } finally {
+      console.error = origErr;
+      tracker.destroy();
+    }
+  });
 });

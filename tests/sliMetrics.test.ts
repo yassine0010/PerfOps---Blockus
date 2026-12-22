@@ -78,4 +78,30 @@ describe('server/sliMetrics', () => {
     assert.match(text, /# TYPE blokus_moves_accepted_total counter/);
     assert.match(text, /# TYPE blokus_unexpected_disconnects_total counter/);
   });
+
+  it('maintains cumulative bucket monotonicity across zero, decimal, and >15s values', () => {
+    const before = parsePrometheusMetrics(sliMetrics.toPrometheusText());
+
+    sliMetrics.recordJoinDuration(0);
+    sliMetrics.recordJoinDuration(20000);
+    sliMetrics.recordMoveDuration(199.9);
+    sliMetrics.recordMoveDuration(200.1);
+
+    const after = parsePrometheusMetrics(sliMetrics.toPrometheusText());
+    const delta = (key: string) => (after.get(key) ?? 0) - (before.get(key) ?? 0);
+
+    const joinBuckets = ['100', '250', '500', '1000', '2000', '5000', '10000', '15000', '+Inf'];
+    let prev = 0;
+    for (const le of joinBuckets) {
+      const count = delta(`blokus_join_duration_ms_bucket{le="${le}"}`);
+      assert.equal(count >= prev, true, `join bucket le=${le} must be monotonic`);
+      prev = count;
+    }
+    assert.equal(delta('blokus_join_duration_ms_bucket{le="15000"}'), 1);
+    assert.equal(delta('blokus_join_duration_ms_bucket{le="+Inf"}'), 2);
+    assert.equal(delta('blokus_join_duration_ms_sum'), 20000);
+
+    assert.equal(delta('blokus_move_duration_ms_bucket{le="200"}'), 1);
+    assert.equal(delta('blokus_move_duration_ms_bucket{le="250"}'), 2);
+  });
 });

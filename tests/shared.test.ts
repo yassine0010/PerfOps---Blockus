@@ -73,7 +73,11 @@ describe('shared/board', () => {
   it('sanitizes HTML tags, trims whitespace, caps length, and uses fallback when empty', () => {
     assert.equal(sanitizeDisplayText('  <b>Alice</b>  ', 15, 'Player'), 'Alice');
     assert.equal(sanitizeDisplayText('<script></script>', 15, 'Player'), 'Player');
+    assert.equal(sanitizeDisplayText('   \t\n  ', 15, 'Player'), 'Player');
+    assert.equal(sanitizeDisplayText('Alice', 0, 'Fallback'), 'Fallback');
+    assert.equal(sanitizeDisplayText('Alice', -5, 'Fallback'), 'Fallback');
     assert.equal(sanitizeDisplayText('LongPlayerName12345', 10, 'Player'), 'LongPlayer');
+    assert.equal(sanitizeDisplayText(12345, 15, 'Fallback'), 'Fallback');
     assert.equal(sanitizeDisplayText(null, 15, 'Fallback'), 'Fallback');
   });
 });
@@ -149,5 +153,35 @@ describe('shared/validator', () => {
     blockedBoard[0][0] = 'YELLOW';
     blockedBoard[1][1] = 'BLUE';
     assert.equal(findFirstLegalMove(blockedBoard, ['O1'], 'YELLOW', false), null);
+  });
+
+  it('handles rotated/flipped multi-cell pentominoes, edge overhangs, and solver fallbacks', () => {
+    const board = createEmptyBoard();
+    board[0][0] = 'YELLOW';
+
+    // Rotated/flipped F5 touching YELLOW diagonally at (1, 1) without touching (1, 0) or (0, 1)
+    const f5Coords = getPieceAbsoluteCoords(PIECES.F5.shape, 90, true, 1, 0);
+    assert.equal(isValidPlacement(board, f5Coords, 'YELLOW', false).valid, true);
+
+    // Multi-cell piece where one cell connects diagonally at (1, 1) but another touches (0, 1) edge
+    const mixedViolation = isValidPlacement(board, [[0, 1], [1, 1]], 'YELLOW', false);
+    assert.equal(mixedViolation.valid, false);
+    assert.match(mixedViolation.reason || '', /along edges/i);
+
+    // Multi-cell piece overhanging bottom-right edge of 20x20 board
+    const overhang = getPieceAbsoluteCoords(PIECES.I5.shape, 0, false, 16, 19);
+    const oob = isValidPlacement(board, overhang, 'GREEN', true);
+    assert.equal(oob.valid, false);
+    assert.match(oob.reason || '', /out of bounds/i);
+
+    // Tight late-game spot around (1, 1): I5 cannot fit if (2, 1) & (1, 2) are blocked, so solver picks O1
+    const tightBoard = createEmptyBoard();
+    tightBoard[0][0] = 'YELLOW';
+    tightBoard[1][2] = 'BLUE';
+    tightBoard[2][1] = 'BLUE';
+    const fallback = findBotLegalMove(tightBoard, ['I5', 'O1'], 'YELLOW', false);
+    assert.ok(fallback);
+    assert.equal(fallback.pieceId, 'O1');
+    assert.deepEqual(fallback.coords, [[1, 1]]);
   });
 });
