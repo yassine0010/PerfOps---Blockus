@@ -103,6 +103,11 @@ PerfOps - Blockus/
 │   ├── types.ts                     # RoomState, Move, ClientMessage, ServerMessage contracts
 │   └── validator.ts                 # isValidPlacement, findFirstLegalMove, findBotLegalMove
 │
+├── tests/                           # Automated unit tests (`node --test`)
+│   ├── shared.test.ts               # Rules engine, pieces, transforms, sanitizer & solver tests
+│   ├── sliMetrics.test.ts           # SLI cumulative histograms & counters tests
+│   └── apiConfig.test.ts            # Same-origin / WS URL resolution tests
+│
 └── load-test/                       # k6 Load Testing Suite
     ├── k6/k6-blokus-workload.ts     # k6 VU scenario (HTTP pages + WS room + 3 bots + profiler)
     ├── build-k6.ts                  # esbuild bundler compiling TS test to ESM JS
@@ -194,9 +199,10 @@ npm run dev
 npm run dev:server   # tsx watch server/src/server.ts
 npm run dev:client   # Vite dev server on 0.0.0.0:3000
 
-# Production client build & server start
+# Production client build, server start & automated tests
 npm run build        # builds client/dist via tsc && vite build
 npm run start        # NODE_ENV=production tsx server/src/server.ts
+npm test             # runs unit tests via Node built-in test runner (`tests/*.test.ts`)
 
 # k6 load testing & V8 CPU profiling
 npm run build:k6

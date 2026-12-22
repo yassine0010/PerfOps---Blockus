@@ -1,4 +1,4 @@
-import { PlayerColor } from './types.ts';
+import type { PlayerColor } from './types.ts';
 
 export const BOARD_SIZE = 20;
 

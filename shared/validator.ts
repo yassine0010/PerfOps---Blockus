@@ -1,6 +1,6 @@
 import { BOARD_SIZE, STARTING_CORNERS, getPieceAbsoluteCoords, transformShape, getShapeCells } from './board.ts';
 import { PIECES } from './pieces.ts';
-import { PieceId, PlayerColor } from './types.ts';
+import type { PieceId, PlayerColor } from './types.ts';
 
 export interface ValidationResult {
   valid: boolean;

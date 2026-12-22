@@ -64,8 +64,8 @@ graph TD
 ### 2.2 Backend Server (`/server`)
 - **Role:** Central source of truth for lobby orchestration, turn enforcement, AI bot moves, and user management.
 - **Key Modules:**
-  - **HTTP API Router:** Serves `/api/register`, `/api/login`, `/api/profile/:id`, and `/api/leaderboard`.
-  - **WebSocket Dispatcher:** Routes incoming JSON actions (`CREATE_ROOM`, `JOIN_ROOM`, `SET_READY`, `ADD_BOT`, `START_GAME`, `MAKE_MOVE`, `PASS_TURN`).
+  - **HTTP API Router:** Serves `/health`, `/metrics`, `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/profile/:id`, `/api/leaderboard`, client SLI beacons (`/api/metrics/*`), and localhost/token-guarded V8 CPU profiling (`/api/debug/profile/*`).
+  - **WebSocket Dispatcher:** Routes incoming JSON actions (`CREATE_ROOM`, `JOIN_ROOM`, `LEAVE_ROOM`, `TOGGLE_READY`, `CHANGE_COLOR`, `ADD_BOT`, `REMOVE_BOT`, `KICK_PLAYER`, `START_GAME`, `RETURN_TO_LOBBY`, `PLACE_PIECE`, `PASS_TURN`, `CHAT`, `PING`).
   - **In-Memory Room Manager (`roomManager.ts`):** Tracks live rooms by short join codes with zero database read overhead per move.
   - **Authoritative Game Loop (`gameRoom.ts`):** Validates moves, runs countdown timers, and executes bot decisions.
 
@@ -107,16 +107,19 @@ graph TD
 The app splits communication into two distinct patterns:
 
 ### 4.1 REST API (HTTP / JSON)
-Used for discrete, transactional, non-realtime operations:
-- `POST /api/register` — Create player account with hashed credentials.
-- `POST /api/login` — Authenticate and receive a session token.
-- `GET /api/profile/:userId` — Fetch player career statistics, win rates, and recent match history.
+Used for discrete, transactional, non-realtime operations, telemetry, and health checks:
+- `POST /api/register` — Create player account with `scrypt`-hashed credentials.
+- `POST /api/login` / `POST /api/logout` / `GET /api/me` — Authenticate, revoke, or restore a Bearer session token.
+- `GET /api/profile/:id` — Fetch player career statistics, win rates, and recent match history.
 - `GET /api/leaderboard` — Fetch top-ranking players by victories.
+- `POST /api/metrics/*` — Ingest client-side SLI-1/2/3/6 beacons and connection events.
+- `GET /health` & `GET /metrics` — Service health probe and Prometheus metrics exposition (`text/plain; version=0.0.4`).
+- `POST /api/debug/profile/start|stop` & `GET /api/debug/profile/status` — Guarded on-demand V8 CPU profiler.
 
 ### 4.2 WebSockets (Persistent TCP / JSON)
 Used for live game sessions with bidirectional real-time messaging:
-- **Client to Server:** `CREATE_ROOM`, `JOIN_ROOM`, `SET_READY`, `ADD_BOT`, `START_GAME`, `MAKE_MOVE`, `PASS_TURN`.
-- **Server to Client:** `ROOM_STATE`, `GAME_STARTED`, `MOVE_PLAYED`, `GAME_OVER`, `ERROR`.
+- **Client to Server:** `CREATE_ROOM`, `JOIN_ROOM`, `LEAVE_ROOM`, `TOGGLE_READY`, `CHANGE_COLOR`, `ADD_BOT`, `REMOVE_BOT`, `KICK_PLAYER`, `START_GAME`, `RETURN_TO_LOBBY`, `PLACE_PIECE`, `PASS_TURN`, `CHAT`, `PING`.
+- **Server to Client:** `ROOM_CREATED`, `ROOM_JOINED`, `ROOM_STATE_SYNC`, `MOVE_ACCEPTED`, `MOVE_REJECTED`, `PLAYER_PASSED`, `PLAYER_DISCONNECTED`, `PLAYER_RECONNECTED`, `CHAT_MESSAGE`, `GAME_OVER`, `ERROR`, `PONG`.
 
 ---
 
@@ -128,4 +131,6 @@ Used for live game sessions with bidirectional real-time messaging:
 - **Build Pipeline:**
   - TypeScript compiler (`tsc`) guarantees type correctness across both layers.
   - Vite bundles optimized static HTML/CSS/JS artifacts into `client/dist`.
-- **Observability:** Prometheus-ready `/metrics` endpoint on the server exposes socket counts, room counts, and request timings for monitoring setups.
+- **Testing & Observability:**
+  - `npm test` runs Node's built-in test suite (`tests/`) covering the shared rules engine and SLI metrics.
+  - Prometheus-ready `/metrics` endpoint on the server exposes SLI-1..6, Node.js runtime, socket, room, and rejection metrics for monitoring setups (`Observability/` & `Dashboards/`).

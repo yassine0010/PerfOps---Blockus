@@ -1,4 +1,4 @@
-import { PieceDefinition, PieceId } from './types.ts';
+import type { PieceDefinition, PieceId } from './types.ts';
 
 export const PIECES: Record<PieceId, PieceDefinition> = {
   O1: {

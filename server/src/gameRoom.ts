@@ -980,6 +980,7 @@ export class GameRoom {
       if (!player.isBot) {
         const rawReason = validation.reason?.toLowerCase() || '';
         const reasonTag = rawReason.includes('edge') ? 'touching_edge'
+          : rawReason.includes('starting corner') ? 'starting_corner'
           : rawReason.includes('corner') ? 'no_corner_contact'
           : rawReason.includes('bounds') ? 'out_of_bounds'
           : rawReason.includes('occupied') ? 'cell_occupied'
